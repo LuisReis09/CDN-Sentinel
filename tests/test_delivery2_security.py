@@ -115,6 +115,34 @@ class Delivery2SecurityTests(unittest.TestCase):
         self.assertFalse(node.repository.is_temporarily_blacklisted("client-1"))
         node._retry_stop.set()
 
+    def test_blacklist_gossip_fans_out_independent_peers_concurrently(self):
+        node = CDNNode("cdn-origin", "127.0.0.1", 59998, 0, 0, "Origin", "secret", 0)
+        node.configure_peers([
+            {"server_id": f"cdn-peer-{index}", "url": f"http://127.0.0.1:{6100 + index}", "latitude": index + 1, "longitude": index + 1, "public_key": node.public_key}
+            for index in range(3)
+        ])
+        token = create_watermark_token("client-1", node.server_id, 1.0, "chunk-1", "secret")
+        entry = {
+            "client_id": "client-1",
+            "watermark_server_id": node.server_id,
+            "proof_signature": token.rsplit(".", 1)[-1],
+            "proof_token": token,
+        }
+
+        def delayed_delivery(peer, _path, _payload):
+            time.sleep(0.08)
+            return {"propagated_to": [peer["server_id"]], "message_trace": []}
+
+        node._post_peer = delayed_delivery
+        try:
+            started = time.monotonic()
+            result = node.accept_blacklist(entry, message={"message_id": "fanout-test", "hops": 2})
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 0.18, f"fan-out serializado em {elapsed:.3f}s")
+            self.assertEqual(set(result["propagated_to"]), {"cdn-origin", "cdn-peer-0", "cdn-peer-1", "cdn-peer-2"})
+        finally:
+            node._retry_stop.set()
+
     def test_peer_gossip_requires_a_valid_ed25519_signature(self):
         sender = CDNNode("cdn-sender", "127.0.0.1", 59994, 0, 0, "Sender", "secret", 1)
         receiver = CDNNode("cdn-receiver", "127.0.0.1", 59995, 1, 1, "Receiver", "secret", 1)

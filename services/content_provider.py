@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import mimetypes
 import os
+import time
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
 
@@ -24,6 +26,18 @@ DEFAULT_DATASET_ROOT = (
     / "youtube_clipped_videos"
 )
 VIDEO_EXTENSIONS = frozenset({".avi", ".m4v", ".mkv", ".mov", ".mp4", ".webm"})
+
+
+@lru_cache(maxsize=12)
+def _cached_video_files(root: Path, refresh_window: int) -> tuple[Path, ...]:
+    """Reuse the dataset scan during a demo while refreshing newly downloaded clips."""
+    del refresh_window
+    if not root.is_dir():
+        return ()
+    return tuple(sorted(
+        (path for path in root.rglob("*") if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS),
+        key=lambda path: path.relative_to(root).as_posix().lower(),
+    ))
 
 
 class ContentProvider(Protocol):
@@ -66,16 +80,7 @@ class DatasetContentProvider:
         self.root = Path(configured_root).expanduser().resolve()
 
     def _video_files(self) -> list[Path]:
-        if not self.root.is_dir():
-            return []
-        return sorted(
-            (
-                path
-                for path in self.root.rglob("*")
-                if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS
-            ),
-            key=lambda path: path.relative_to(self.root).as_posix().lower(),
-        )
+        return list(_cached_video_files(self.root, int(time.monotonic() // 30)))
 
     def _content_id(self, path: Path) -> str:
         relative_path = path.relative_to(self.root).as_posix()

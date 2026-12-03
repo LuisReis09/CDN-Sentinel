@@ -204,13 +204,14 @@ class WatermarkService:
         max_frames: int = 24,
         sample_interval_seconds: float | None = None,
         qim3_soft_decode: bool = False,
+        allow_weak_exact_ledger: bool = False,
     ) -> dict:
         """Detect a marker and resolve it only against the durable ledger.
 
-        ``sample_interval_seconds`` and ``qim3_soft_decode`` are deliberately
-        opt-in.  The Studio forensic endpoint therefore retains its standard
-        evidence plan, while the simulator can use its short, internally
-        captured clips more reliably without weakening marker/claim matching.
+        ``sample_interval_seconds``, ``qim3_soft_decode`` and the weak-signal
+        ledger gate are opt-in. The Studio retries a short clip with more
+        frames only after its first pass fails; exact signed claim matching
+        is still required for a VALID result.
         """
         algorithms = ("qim3", "qim2", "adaptive-spread") if algorithm == "auto" else (algorithm,)
         if any(item not in {"qim3", "qim2", "adaptive-spread", "dct"} for item in algorithms):
@@ -238,10 +239,29 @@ class WatermarkService:
                 status = evidence.get("status")
                 if strongest is None or priority.get(status, 2) > priority.get(strongest.get("status"), 2):
                     strongest = evidence
-                if status != "CANDIDATE":
+                weak_exact_candidate = (
+                    allow_weak_exact_ledger
+                    and algorithm_name == "qim3"
+                    and status == "INCONCLUSIVE"
+                    and isinstance(evidence.get("marker"), str)
+                    and len(evidence["marker"]) == 12
+                    and evidence.get("ecc_status") in {"CLEAN", "CORRECTED"}
+                    and float(evidence.get("sync_confidence") or 0) >= 0.875
+                    and float(evidence.get("confidence") or 0) >= 0.10
+                    and float(evidence.get("frame_support") or 0) > 0
+                )
+                if status != "CANDIDATE" and not weak_exact_candidate:
                     continue
                 record = self._registry_store.claim_for_marker(secret, str(evidence.get("marker")))
                 if not record:
+                    # The older CDNWM3 image/video path stores its signed
+                    # token in the durable marker registry, not the CDNWM4
+                    # claim ledger. It still requires exact marker matching
+                    # and a valid AES-GCM/HMAC token before attribution.
+                    if algorithm_name == "adaptive-spread":
+                        legacy = self._resolve_detection(evidence)
+                        if legacy.get("status") == "VALID" and legacy.get("claim", {}).get("version") != "CDNWM4":
+                            return {**legacy, "forensic_status": "VALID", "attribution": "AUTHENTICATED", "algorithm_id": "adaptive-spread-v5"}
                     continue
                 if visual_marker(record["claim_token"]) != evidence.get("marker"):
                     continue
@@ -253,7 +273,11 @@ class WatermarkService:
                 if claim.watermark_id != record["watermark_id"] or claim.algorithm_id != algorithm_id:
                     continue
                 return {
-                    **evidence, "forensic_status": "VALID", "authentication": "exact-marker-and-cryptographic-claim",
+                    **evidence,
+                    "status": "CANDIDATE" if weak_exact_candidate else status,
+                    "raw_status": status if weak_exact_candidate else evidence.get("raw_status"),
+                    "recovery_gate": "weak-signal-exact-ledger" if weak_exact_candidate else "standard",
+                    "forensic_status": "VALID", "authentication": "exact-marker-and-cryptographic-claim",
                     "attribution": "AUTHENTICATED", "claim": claim.to_dict(), "claim_hash": record["claim_hash"],
                     "algorithm_id": algorithm_id,
                 }

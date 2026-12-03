@@ -448,9 +448,12 @@ class SecurityAndNetworkTests(unittest.TestCase):
         self.assertGreaterEqual(checks[1]["confidence"], 0.9)
 
     def test_tick_interval_and_economics_are_configurable(self):
-        config = SimulationConfig.from_payload({"tick_interval_seconds": 5, "monthly_client_price_usd": 40})
-        self.assertEqual(config.tick_interval_seconds, 5.0)
+        config = SimulationConfig.from_payload({"tick_interval_seconds": 4, "monthly_client_price_usd": 40})
+        self.assertEqual(config.tick_interval_seconds, 4.0)
         self.assertEqual(config.monthly_client_price_usd, 40)
+        self.assertEqual(SimulationConfig.from_payload({"tick_interval_seconds": 0.25}).tick_interval_seconds, 0.25)
+        with self.assertRaises(ValueError):
+            SimulationConfig.from_payload({"tick_interval_seconds": 5})
 
     def test_capacity_is_tier_and_workload_based(self):
         basic = capacity_limits(profile_for_tier("basic"))
@@ -541,6 +544,7 @@ class SecurityAndNetworkTests(unittest.TestCase):
             self.assertEqual(status["configuration"]["demand_rps_per_client"], 1.0)
             self.assertEqual(status["tick_interval_seconds"], 1.25)
             self.assertTrue(all(item.active for item in controller.repository.state_ref().clients.values()))
+            self.assertGreater(status["malicious_clients"], 0)
         finally:
             client.post("/api/control/simulation/end")
 
@@ -680,6 +684,12 @@ class SecurityAndNetworkTests(unittest.TestCase):
         self.assertEqual(initialized.status_code, 201)
         ended = client.post("/api/control/simulation/end")
         self.assertEqual(ended.status_code, 200)
+        final_status = client.get("/api/control/simulation/status").get_json()
+        self.assertEqual(final_status["lifecycle"], "ended")
+        self.assertTrue(
+            all(server.lifecycle_status == "stopped" for server in controller.repository.state_ref().servers.values()),
+            [(server.server_id, server.status, server.lifecycle_status) for server in controller.repository.state_ref().servers.values()],
+        )
         history = client.get("/api/observability/history").get_json()["histories"]
         self.assertTrue(history)
         self.assertEqual(history[-1]["simulation_id"], ended.get_json()["simulation_id"])

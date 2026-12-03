@@ -52,7 +52,7 @@ class LeakService:
 
     def start(self, tick_interval_seconds: float = 1.25) -> None:
         self.stop()
-        self._tick_interval_seconds = max(0.5, float(tick_interval_seconds))
+        self._tick_interval_seconds = max(0.25, float(tick_interval_seconds))
         state = self._repository.state_ref()
         configured_workers = int(state.config.get("forensic_capture_workers", 2) or 2)
         if str(state.config.get("simulation_profile", "realistic")) == "fast":
@@ -73,7 +73,7 @@ class LeakService:
             executor.shutdown(wait=True, cancel_futures=True)
 
     def configure_tick_interval(self, tick_interval_seconds: float) -> None:
-        self._tick_interval_seconds = max(0.5, float(tick_interval_seconds))
+        self._tick_interval_seconds = max(0.25, float(tick_interval_seconds))
 
     def _run(self) -> None:
         while not self._stop_event.is_set():

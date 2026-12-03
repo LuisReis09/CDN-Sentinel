@@ -1,13 +1,13 @@
 """Full Studio path using real media, claim ledger, extraction and content gate."""
 
 import os
+import io
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from app import create_app
-from services.content_provider import DatasetContentProvider
 
 
 class ForensicStudioE2ETests(unittest.TestCase):
@@ -21,13 +21,20 @@ class ForensicStudioE2ETests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200, response.get_json())
                 body = response.get_json()
                 self.assertEqual(body["pipeline"], "CDNWM4")
-                if DatasetContentProvider().available():
-                    self.assertTrue(body["video_id"].startswith("youtube_clipped_videos/"), body["video_id"])
-                else:
-                    self.assertEqual(body["video_id"], "bigbuckbunny")
+                self.assertEqual(body["video_id"], "bigbuckbunny")
                 self.assertEqual(body["claim"]["version"], "CDNWM4")
                 self.assertEqual(body["forensic_envelope"]["version"], "CDNWM4")
-                self.assertEqual(body["forensic_envelope"]["claim_before_encryption"], body["forensic_envelope"]["claim_after_decryption"])
+                self.assertNotIn("algorithm_key", body["forensic_envelope"])
+                self.assertNotIn("token", body["forensic_envelope"])
+                self.assertTrue(body["forensic_envelope"]["key_fingerprint"].startswith("sha256:"))
+                self.assertTrue(all(
+                    body["forensic_envelope"]["claim_after_decryption"].get(key) == value
+                    for key, value in body["forensic_envelope"]["claim_before_encryption"].items()
+                ))
+                self.assertEqual(body["recovery_verdict"]["status"], "MATCH")
+                self.assertEqual(len(body["ecc_payload"]["marker_bits"]), 48)
+                self.assertEqual(len(body["ecc_payload"]["codeword_bits"]), 55)
+                self.assertEqual(body["ecc_payload"]["marker_hex"], body["issued_marker"])
                 self.assertTrue(body["forensic_envelope"]["nonce_base64url"])
                 self.assertTrue(body["forensic_envelope"]["ciphertext_and_tag_base64url"])
                 self.assertNotEqual(body["media_payloads"]["original"]["sha256"], body["media_payloads"]["watermarked"]["sha256"])
@@ -51,6 +58,15 @@ class ForensicStudioE2ETests(unittest.TestCase):
                             check=True, capture_output=True, timeout=30,
                         ).stdout
                         self.assertGreater(sum(frame) / len(frame), 3.0)
+                    if variant == "watermarked":
+                        detection = client.post(
+                            "/api/security/watermark/detect",
+                            data={"file": (io.BytesIO(asset.data), "watermarked.mp4")},
+                            content_type="multipart/form-data",
+                        )
+                        self.assertEqual(detection.status_code, 200, detection.get_json())
+                        self.assertEqual(detection.get_json()["forensic_status"], "VALID")
+                        self.assertEqual(detection.get_json()["marker"], body["issued_marker"])
             finally:
                 if previous is None:
                     os.environ.pop("CDN_WATERMARK_REGISTRY_PATH", None)

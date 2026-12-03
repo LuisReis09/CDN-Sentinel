@@ -528,7 +528,9 @@ def assess_video_robustness(
                 command = ["ffmpeg", "-y", "-v", "error", "-i", str(input_path), "-t", "2", "-vf", transform, "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", str(crf), "-pix_fmt", "yuv420p", str(sample)]
                 subprocess.run(command, check=True, capture_output=True)
                 generated = True
-            evidence = detect_video(sample, secret, adaptive=adaptive, algorithm=algorithm, dct_step=dct_step)
+            detection_plan = {"sample_interval_seconds": 0.25, "max_frames": 16, "qim3_soft_decode": True} if algorithm == "qim3" else {}
+            evidence = detect_video(sample, secret, adaptive=adaptive, algorithm=algorithm, dct_step=dct_step,
+                                    **detection_plan)
             recovered = evidence.get("marker")
             bits_total = len(marker_bits(expected))
             bits_correct = sum(
@@ -536,6 +538,15 @@ def assess_video_robustness(
                 for left, right in zip(marker_bits(str(recovered or "0")), marker_bits(expected))
             ) if recovered else 0
             is_negative = filter_id == "negative-control"
+            exact = recovered == expected
+            weak_exact = (
+                algorithm == "qim3" and evidence.get("status") == "INCONCLUSIVE" and exact
+                and evidence.get("ecc_status") in {"CLEAN", "CORRECTED"}
+                and float(evidence.get("sync_confidence") or 0) >= 0.875
+                and float(evidence.get("confidence") or 0) >= 0.10
+                and float(evidence.get("frame_support") or 0) > 0
+            )
+            recovery_class = "strong" if evidence.get("status") == "CANDIDATE" and exact else "weak-exact" if weak_exact else "miss"
             checks.append({
                 "filter": label,
                 "filter_id": filter_id,
@@ -546,9 +557,12 @@ def assess_video_robustness(
                 "bits_total": bits_total,
                 "frame_support": evidence.get("frame_support", 0.0),
                 "status": evidence.get("status"),
+                "recovery_class": recovery_class,
                 "sample_generated": generated,
+                "sample_interval_seconds": 0.25 if algorithm == "qim3" else VIDEO_SAMPLE_INTERVAL_SECONDS,
+                "soft_decode": algorithm == "qim3",
                 "sample_method": f"detecção independente em amostra MP4 H.264 ({algorithm})",
                 "confidence_method": "sincronização conhecida + consistência das repetições; autenticidade separada pelo registro do token",
-                "survives": (not is_negative) and evidence.get("status") == "CANDIDATE" and recovered == expected,
+                "survives": (not is_negative) and recovery_class != "miss",
             })
     return checks

@@ -9,18 +9,10 @@ import {
   ShieldCheck,
   Sparkles,
   Users,
+  X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import { api } from "../api";
 import { MapView } from "../components/MapView";
 import type {
@@ -60,6 +52,8 @@ export function ManagementPage({
     monthly_price_usd: 25,
   });
   const [busy, setBusy] = useState(false);
+  const [powerBusy, setPowerBusy] = useState(false);
+  const [actionPickingLocation, setActionPickingLocation] = useState(false);
   const [selectedEntity, setSelectedEntity] = useState<{ kind: "server" | "client"; id: string } | null>(null);
   const navigate = useNavigate();
 
@@ -87,7 +81,6 @@ export function ManagementPage({
     if (overview.management) setManagement(overview.management);
   }, [overview.management]);
 
-  const history = management?.history ?? [];
   const selectedNodeData = selectedEntity?.kind === "server"
     ? overview.servers.find((server) => server.server_id === selectedEntity.id)
     : selectedEntity === null
@@ -199,19 +192,13 @@ export function ManagementPage({
 
   const state = management;
   const pressure = Math.min(150, Math.round((state?.utilization ?? 0) * 100));
-  const chartData = history.map((item) => ({
-    day: `D${item.day ?? 0}`,
-    profit: Number(item.daily_profit_usd ?? 0),
-    p95: Number(item.latency_p95_ms ?? 0),
-    demand: Number(item.demand_rps ?? 0),
-    capacity: Number(item.capacity_rps ?? 0),
-  }));
   const selectedScenario = scenarios.find(
     (scenario) => String(scenario.scenario_id) === scenarioId,
   );
   const scenarioInitial = (selectedScenario?.initial ?? {}) as Record<string, unknown>;
+  const showInitialConditions = !overview.status.initialized || overview.status.lifecycle === "ended" || overview.status.configuration.simulation_mode !== "gamification";
   const scenarioPreviewActive = Boolean(
-    state && selectedScenario && state.scenario_id !== scenarioId,
+    showInitialConditions && selectedScenario,
   );
   const initialCash = scenarioPreviewActive
     ? Number(scenarioInitial.cash_usd ?? state?.initial_cash_balance_usd ?? 0)
@@ -222,10 +209,19 @@ export function ManagementPage({
   const initialPrice = scenarioPreviewActive
     ? Number(scenarioInitial.monthly_price_usd ?? state?.monthly_price_per_client_usd ?? 0)
     : state?.monthly_price_per_client_usd ?? 0;
-  const showInitialConditions = !overview.status.initialized || overview.status.lifecycle === "ended";
-  const satisfaction = Math.max(0, Math.min(100, state?.customer_satisfaction ?? 0));
-  const satisfactionFactors = state?.satisfaction_factors ?? {
-    latency: 0, reliability: 0, price: 0, capacity: 0, feedback: 0,
+  const safeScore = (value: unknown, maximum: number) => {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? Math.max(0, Math.min(maximum, numeric)) : 0;
+  };
+  const satisfaction = safeScore(state?.customer_satisfaction, 100);
+  // Snapshots created before the satisfaction breakdown was added can carry
+  // an empty or partial object. Normalize every factor before formatting it.
+  const satisfactionFactors = {
+    latency: safeScore(state?.satisfaction_factors?.latency, 10),
+    reliability: safeScore(state?.satisfaction_factors?.reliability, 10),
+    price: safeScore(state?.satisfaction_factors?.price, 10),
+    capacity: safeScore(state?.satisfaction_factors?.capacity, 10),
+    feedback: safeScore(state?.satisfaction_factors?.feedback, 10),
   };
   const satisfactionTips = [
     ...(state && state.latency_p95_ms > 180
@@ -255,7 +251,7 @@ export function ManagementPage({
             realmente respondeu.
           </p>
         </div>
-        <div className="management-toolbar">
+        {showInitialConditions ? <div className="management-toolbar">
           <label>
             <span>Cenário</span>
             <select
@@ -279,21 +275,15 @@ export function ManagementPage({
           >
             <Sparkles size={14} /> Iniciar cenário
           </button>
-          <button
-            className="button button-danger"
-            disabled={busy || !overview.status.initialized || overview.status.lifecycle === "ended"}
-            onClick={() => void endSimulation()}
-          >
-            <Power size={14} /> Encerrar simulação
-          </button>
           <span
             className={`connection-chip ${connected ? "connected" : "disconnected"}`}
           >
             {connected ? "BACKEND ONLINE" : "BACKEND OFFLINE"}
           </span>
-        </div>
+        </div> : <button className="button button-danger" disabled={busy} onClick={() => void endSimulation()}><Power size={14} /> Encerrar simulação</button>}
       </header>
 
+      {!showInitialConditions && <>
       <section className="management-status-strip">
         <span>
           <strong>Dia simulado {state?.day ?? 0}</strong>
@@ -312,6 +302,7 @@ export function ManagementPage({
           <small>política operacional atual</small>
         </span>
       </section>
+      </>}
 
       {showInitialConditions && <section className="panel management-initial-state">
         <div className="panel-heading">
@@ -322,6 +313,19 @@ export function ManagementPage({
           <span className="observed-badge">
             {scenarioPreviewActive ? "prévia do cenário selecionado" : "parâmetros fixados no reset"}
           </span>
+        </div>
+        <div className="management-scenario-spotlight">
+          <div>
+            <span>SEU CENÁRIO</span>
+            <h3>{String(selectedScenario?.label ?? "Modo livre")}</h3>
+            <p>{String(selectedScenario?.description ?? "Escolha um cenário para conhecer suas regras.")}</p>
+          </div>
+          <div className="management-scenario-goals">
+            <strong>Objetivo da partida</strong>
+            <span>{String((selectedScenario?.objective as Record<string, unknown> | undefined)?.days ?? 30)} dias</span>
+            <span>SLA ≥ {String((selectedScenario?.objective as Record<string, unknown> | undefined)?.sla_pct ?? 99)}%</span>
+            <span>Satisfação ≥ {String((selectedScenario?.objective as Record<string, unknown> | undefined)?.satisfaction ?? 75)}%</span>
+          </div>
         </div>
         <div className="management-initial-grid">
           <InitialValue label="Caixa inicial" value={formatUsd(initialCash)} />
@@ -336,6 +340,7 @@ export function ManagementPage({
         </p>
       </section>}
 
+      {!showInitialConditions && <>
       <section className="management-kpis">
         <Kpi
           icon={<Banknote size={16} />}
@@ -350,13 +355,6 @@ export function ManagementPage({
           value={`${state?.paying_clients ?? 0}`}
           detail={`${state?.arrivals_today ?? 0} chegaram · ${state?.departures_today ?? 0} saíram`}
           tone="cyan"
-        />
-        <Kpi
-          icon={<ShieldCheck size={16} />}
-          label="SLA / satisfação"
-          value={`${satisfaction.toFixed(0)}%`}
-          detail={`SLA ${state?.sla_compliance_pct ?? 0}%`}
-          tone="green"
         />
         <Kpi
           icon={<Banknote size={16} />}
@@ -440,6 +438,7 @@ export function ManagementPage({
                   latitude,
                   longitude,
                 }));
+                if (actionPickingLocation) setActionPickingLocation(false);
               }
             }}
             onNodeSelect={(kind, id) => {
@@ -453,6 +452,17 @@ export function ManagementPage({
                 <strong>
                   {selectedNodeData.server_id} · {selectedNodeData.city}
                 </strong>
+                <button type="button" className={`node-power-button ${selectedNodeData.fault?.offline ? "is-off" : ""}`} disabled={powerBusy} title={selectedNodeData.fault?.offline ? "Reativar nó" : "Desativar nó"} onClick={async () => {
+                  setPowerBusy(true);
+                  try {
+                    await api.injectFault(selectedNodeData.server_id, { offline: !Boolean(selectedNodeData.fault?.offline) });
+                    await onRefresh();
+                  } catch (cause) {
+                    onError(cause instanceof Error ? cause.message : "Falha ao alterar nó.");
+                  } finally {
+                    setPowerBusy(false);
+                  }
+                }}><Power size={15} /><span>{selectedNodeData.fault?.offline ? "ON" : "OFF"}</span></button>
               </div>
               <span>
                 <small>tier</small>
@@ -554,91 +564,25 @@ export function ManagementPage({
               ))}
             </div>
           ))}
-          {selectedAction && (
-            <ActionForm
-              action={selectedAction}
-              parameters={parameters}
-              setParameters={setParameters}
-              onCancel={() => setSelectedAction(null)}
-              onConfirm={() => void confirmAction()}
-              busy={busy}
-              state={state}
-            />
-          )}
         </div>
       </section>
+      {actionPickingLocation && <div className="management-map-pick-banner" role="status">Clique no mapa para posicionar o novo nó. <button type="button" onClick={() => setActionPickingLocation(false)}>Cancelar seleção</button></div>}
+      {selectedAction && !actionPickingLocation && <div className="management-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedAction(null); }}>
+        <section className="management-dialog" role="dialog" aria-modal="true" aria-label={selectedAction.label}>
+          <ActionForm
+            action={selectedAction}
+            parameters={parameters}
+            setParameters={setParameters}
+            onCancel={() => setSelectedAction(null)}
+            onPickLocation={() => setActionPickingLocation(true)}
+            onConfirm={() => void confirmAction()}
+            busy={busy}
+            state={state}
+          />
+        </section>
+      </div>}
+      </>}
 
-      <details className="management-analytics">
-        <summary>Histórico e análises</summary>
-        <div className="management-bottom-grid">
-        <ChartPanel
-          title="Saldo e lucro diário"
-          icon={<Banknote size={16} />}
-          data={chartData}
-          dataKeys={["profit"]}
-          colors={["#9eff6c"]}
-          formatter={(value) => formatUsd(value)}
-        />
-        <ChartPanel
-          title="Demanda versus capacidade"
-          icon={<Gauge size={16} />}
-          data={chartData}
-          dataKeys={["demand", "capacity"]}
-          colors={["#ffb86b", "#45d9ff"]}
-          formatter={(value) => `${value} req/s`}
-        />
-        <ChartPanel
-          title="P95 e SLA"
-          icon={<BarChart3 size={16} />}
-          data={chartData}
-          dataKeys={["p95"]}
-          colors={["#ff6177"]}
-          formatter={(value) => `${value} ms`}
-        />
-        </div>
-
-      <section className="panel management-timeline">
-        <div className="panel-heading">
-          <div>
-            <p className="eyebrow">CAUSAL TIMELINE</p>
-            <h2>Intervenções e consequências</h2>
-          </div>
-          <Activity size={17} className="accent" />
-        </div>
-        <div className="management-event-list">
-          {(state?.events ?? [])
-            .slice(-8)
-            .reverse()
-            .map((event, index) => (
-              <div
-                className="management-event"
-                key={`${String(event.event_id)}-${index}`}
-              >
-                <span className="status-dot status-live" />
-                <div>
-                  <strong>{String(event.type)}</strong>
-                  <small>
-                    dia {String(event.day ?? 0)} ·{" "}
-                    {String(
-                      event.action_type ?? event.scenario_id ?? "telemetria",
-                    )}
-                  </small>
-                </div>
-                <code>
-                  {event.investment_usd
-                    ? formatUsd(Number(event.investment_usd))
-                    : "observação"}
-                </code>
-              </div>
-            ))}
-          {!state?.events.length && (
-            <p className="empty-state">
-              Inicie um cenário para construir a linha do tempo.
-            </p>
-          )}
-        </div>
-      </section>
-      </details>
     </main>
   );
 }
@@ -648,6 +592,7 @@ function ActionForm({
   parameters,
   setParameters,
   onCancel,
+  onPickLocation,
   onConfirm,
   busy,
   state,
@@ -656,6 +601,7 @@ function ActionForm({
   parameters: Record<string, unknown>;
   setParameters: (value: Record<string, unknown>) => void;
   onCancel: () => void;
+  onPickLocation: () => void;
   onConfirm: () => void;
   busy: boolean;
   state: ManagementState | null;
@@ -681,16 +627,14 @@ function ActionForm({
     <div className="action-form">
       <div className="action-form__heading">
         <div>
-          <strong>Prévia: {action.label}</strong>
-          <small>
-            Lead time: {action.lead_days} dia(s) · cooldown:{" "}
-            {action.cooldown_days} dia(s)
-          </small>
+          <p className="eyebrow">DECISÃO OPERACIONAL / {action.group}</p>
+          <h2>{action.label}</h2>
+          <p>{action.description}</p>
         </div>
-        <button onClick={onCancel} aria-label="Fechar prévia">
-          ×
-        </button>
+        <button type="button" onClick={onCancel} aria-label="Fechar prévia"><X size={18} /></button>
       </div>
+      <div className="action-form__timing"><span>Efeito após <b>{action.lead_days} dia(s)</b></span><span>Intervalo de repetição <b>{action.cooldown_days} dia(s)</b></span></div>
+      <h3 className="action-form__section-title">Configure a decisão</h3>
       <div className="action-form__fields">
         {action.action_type === "horizontal_scale" && (
           <>
@@ -740,6 +684,7 @@ function ActionForm({
                     }
                   />
                 </label>
+                <button type="button" className="button button-secondary management-pick-button" onClick={onPickLocation}>Selecionar posição no mapa</button>
               </>
             )}
           </>
@@ -846,6 +791,7 @@ function ActionForm({
           </label>
         )}
       </div>
+      <h3 className="action-form__section-title">Impacto previsto</h3>
       <div className="action-form__impact">
         <span>
           Investimento inicial <b>{formatUsd(previewInvestment)}</b>
@@ -853,18 +799,15 @@ function ActionForm({
         <span>
           Impacto recorrente <b>{formatUsd(previewRecurring)}/mês</b>
         </span>
-        <p>
-          {action.effects.join(" · ")} · trade-off:{" "}
-          {action.tradeoffs.join(" · ")}
-        </p>
+        <div className="action-form__outcomes">
+          <div><strong>Efeitos</strong><ul>{action.effects.map((effect) => <li key={effect}>{effect}</li>)}</ul></div>
+          <div><strong>Compromissos</strong><ul>{action.tradeoffs.map((tradeoff) => <li key={tradeoff}>{tradeoff}</li>)}</ul></div>
+        </div>
       </div>
-      <button
-        className="button button-primary"
-        disabled={busy}
-        onClick={onConfirm}
-      >
-        Confirmar decisão
-      </button>
+      <div className="action-form__footer">
+        <button className="button button-secondary" type="button" onClick={onCancel}>Cancelar</button>
+        <button className="button button-primary" type="button" disabled={busy} onClick={onConfirm}>{busy ? "Aplicando…" : "Confirmar decisão"}</button>
+      </div>
     </div>
   );
 }
@@ -903,67 +846,6 @@ function InitialValue({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ChartPanel({
-  title,
-  icon,
-  data,
-  dataKeys,
-  colors,
-  formatter,
-}: {
-  title: string;
-  icon: React.ReactNode;
-  data: Array<Record<string, number | string>>;
-  dataKeys: string[];
-  colors: string[];
-  formatter: (value: number) => string;
-}) {
-  return (
-    <div className="panel management-chart">
-      <div className="panel-heading">
-        <h2>
-          {icon} {title}
-        </h2>
-        <span>{data.length ? "últimos dias" : "sem dados"}</span>
-      </div>
-      <div className="management-chart__body">
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={data}>
-            <CartesianGrid stroke="rgba(165,202,238,.12)" vertical={false} />
-            <XAxis dataKey="day" hide />
-            <YAxis hide />
-            <Tooltip
-              formatter={(value) => formatter(Number(value))}
-              contentStyle={{
-                background: "#0b1727",
-                border: "1px solid rgba(165,202,238,.2)",
-                fontSize: 10,
-              }}
-            />
-            <Area
-              type="monotone"
-              dataKey={dataKeys[0]}
-              stroke={colors[0]}
-              fill={colors[0]}
-              fillOpacity={0.08}
-              strokeWidth={2}
-            />
-            {dataKeys[1] && (
-              <Area
-                type="monotone"
-                dataKey={dataKeys[1]}
-                stroke={colors[1]}
-                fill={colors[1]}
-                fillOpacity={0.04}
-                strokeWidth={2}
-              />
-            )}
-          </AreaChart>
-        </ResponsiveContainer>
-      </div>
-    </div>
-  );
-}
 
 function normalizeActionParameters(parameters: Record<string, unknown>) {
   const numericFields = new Set(["latitude", "longitude", "monthly_price_usd", "level"]);

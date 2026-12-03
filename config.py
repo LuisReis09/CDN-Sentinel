@@ -77,8 +77,8 @@ class SimulationConfig:
             raise ValueError("base_node_port deve estar entre 1024 e 64000")
         if base_node_port + num_servers - 1 > 64000:
             raise ValueError("o intervalo de portas dos nós excede 64000")
-        if not 0.5 <= tick_interval_seconds <= 5:
-            raise ValueError("tick_interval_seconds deve estar entre 0.5 e 5 segundos")
+        if not 0.25 <= tick_interval_seconds <= 4:
+            raise ValueError("tick_interval_seconds deve estar entre 0.25 e 4 segundos")
         if not 1024 <= base_client_port <= 64000:
             raise ValueError("base_client_port deve estar entre 1024 e 64000")
         # Clientes acima do limite de processos locais são virtuais e não

@@ -8,7 +8,7 @@ import uuid
 from services.forensic_investigation_service import ForensicInvestigationService
 from services.watermark_service import WatermarkService
 from tools.watermark_perceptual_experiments import _quality, _read_frames
-from utils.image_watermark import visual_marker
+from utils.image_watermark import DATA_BITS, SYNC_BITS, SYNC_MARKER, marker_bits, visual_marker
 from utils.security import watermark_encryption_metadata
 from utils.video import (
     choose_video_example,
@@ -22,6 +22,32 @@ from utils.video import (
 )
 from utils.video_watermark import assess_video_robustness, probe_video_limits
 from watermark.claims import claim_metadata, verify_claim_token
+from watermark.ecc import Secded55Codec
+
+
+def _studio_recovery(issued_marker: str, issued_claim: dict, evidence: dict) -> dict:
+    """Keep issuer data separate from independently authenticated video evidence."""
+    visual_status = str(evidence.get("forensic_status") or evidence.get("status") or "INCONCLUSIVE")
+    recovered_marker = evidence.get("marker")
+    recovered_claim = evidence.get("claim") if visual_status == "VALID" and isinstance(evidence.get("claim"), dict) else None
+    marker_matches = recovered_marker == issued_marker
+    # The service enriches an authenticated CDNWM4 claim with a transport
+    # signature and chunk alias. Compare every issuer field while allowing
+    # those additional verified fields to remain visible to the Studio.
+    claim_matches = (
+        all(recovered_claim.get(key) == value for key, value in issued_claim.items())
+        if recovered_claim is not None else False
+    )
+    return {
+        "claim": recovered_claim,
+        "verdict": {
+            "status": "MATCH" if marker_matches and claim_matches else "MISMATCH" if recovered_claim else "UNVERIFIED",
+            "visual_status": visual_status,
+            "marker_matches_issued": marker_matches,
+            "claim_matches_issued": claim_matches,
+            "claim_recovered_from_video": recovered_claim is not None,
+        },
+    }
 
 
 class WatermarkDemoService:
@@ -31,7 +57,7 @@ class WatermarkDemoService:
         self._watermark_service = watermark_service
         self._investigator = investigator or ForensicInvestigationService(watermark_service)
 
-    def run_forensic(self, payload: dict | None = None) -> dict:
+    def run_forensic(self, payload: dict | None = None, on_progress=None) -> dict:
         """Run the CDNWM4 issue, embed, ledger resolution and content gate."""
         payload = payload or {}
         algorithm = str(payload.get("algorithm") or "qim3")
@@ -40,14 +66,16 @@ class WatermarkDemoService:
         videos = list_video_examples()
         dataset_videos = [item for item in videos if item.get("source") == "kishan51/youtube_clipped_videos"]
         requested_video_id = str(payload.get("video_id") or "")
-        if dataset_videos:
-            video = next((item for item in dataset_videos if item["video_id"] == requested_video_id), dataset_videos[0])
+        if requested_video_id:
+            video = next((item for item in videos if item["video_id"] == requested_video_id), None)
         else:
-            video = next((item for item in videos if item["video_id"] == (requested_video_id or "bigbuckbunny")), None)
+            video = dataset_videos[0] if dataset_videos else next((item for item in videos if item["video_id"] == "bigbuckbunny"), None)
         if video is None:
             raise ValueError("video_id local invalido")
         video_id = video["video_id"]
         source, _ = get_video_asset(video_id)
+        if on_progress:
+            on_progress("source", {"video_id": video_id, "video_label": video["label"]})
         limits = probe_video_limits(source)
         if limits["duration_seconds"] < 3:
             raise ValueError("o Studio forense requer um clipe de pelo menos 3 s")
@@ -59,24 +87,67 @@ class WatermarkDemoService:
             server_id="studio-origin", content_id=video_id,
             session_id=uuid.uuid4().hex, segment_range="0-4s", algorithm_id=algorithm_id,
         )
+        marker = visual_marker(token)
+        marker_data_bits = marker_bits(marker, DATA_BITS)
+        coded_bits = Secded55Codec().encode(marker_data_bits)
+        ecc_payload = {
+            "marker_hex": marker,
+            "marker_bits": "".join(map(str, marker_data_bits)),
+            "synchronization_bits": "".join(map(str, marker_bits(SYNC_MARKER, SYNC_BITS))),
+            "codeword_bits": "".join(map(str, coded_bits)),
+            "scheme": "SECDED-Hamming-55-48-v1",
+            "payload_bit_count": DATA_BITS,
+            "coded_bit_count": len(coded_bits),
+        }
+        if on_progress:
+            on_progress("claim", {"claim": claim.to_dict(), "issued_marker": visual_marker(token)})
+            token_version, token_key_id, encoded_envelope, token_mac = token.split(".", 3)
+            raw_envelope = base64.urlsafe_b64decode(encoded_envelope + "=" * (-len(encoded_envelope) % 4))
+            on_progress("envelope", {
+                "version": token_version, "key_id": token_key_id,
+                "nonce_base64url": base64.urlsafe_b64encode(raw_envelope[:12]).decode("ascii").rstrip("="),
+                "ciphertext_and_tag_base64url": base64.urlsafe_b64encode(raw_envelope[12:]).decode("ascii").rstrip("="),
+                "hmac_sha256": token_mac,
+            })
+            on_progress("ecc", {"ecc_payload": ecc_payload})
+            on_progress("embedding", {"message": "Inserindo watermark QIM3 no vídeo real"})
         generated_id = generate_forensic_variants(video_id, token, self._watermark_service.secret_key, algorithm)
         marked, _ = get_video_asset(video_id, "watermarked", generated_id)
         control, _ = get_video_asset(video_id, "control", generated_id)
         original, _ = get_video_asset(video_id, "original", generated_id)
         residual, _ = get_video_asset(video_id, "residual", generated_id)
         difference, _ = get_video_asset(video_id, "difference", generated_id)
-        verified_claim = verify_claim_token(token, self._watermark_service.secret_key, allow_expired=True)
+        variants = {
+            variant: f"/api/security/watermark/demo/video?video_id={video_id}&variant={variant}&generated_id={generated_id}"
+            for variant in ("original", "control", "watermarked", "residual", "difference", "detection_map")
+        }
+        if on_progress:
+            on_progress("media", {"video_variants": variants, "video_label": video["label"], "issued_marker": visual_marker(token)})
+        # This validates the issuer's token. It is not evidence that the
+        # detector recovered that token from the marked video.
+        issued_claim = verify_claim_token(token, self._watermark_service.secret_key, allow_expired=True)
         token_version, token_key_id, encoded_envelope, token_mac = token.split(".", 3)
         envelope = base64.urlsafe_b64decode(encoded_envelope + "=" * (-len(encoded_envelope) % 4))
+        key_fingerprint = hashlib.sha256(
+            self._watermark_service.secret_key.encode("utf-8")
+        ).hexdigest()[:12]
         original_bytes = original.read_bytes()
         marked_bytes = marked.read_bytes()
-        investigation = self._investigator.investigate_video(marked, source="studio-local-demonstration", algorithm=algorithm)
+        investigation = self._investigator.investigate_video(marked, source="studio-local-demonstration", algorithm=algorithm,
+                                                            studio_recovery=algorithm == "qim3")
         detection = investigation.get("evidence", {})
+        recovery = _studio_recovery(marker, issued_claim.to_dict(), detection)
+        if on_progress:
+            on_progress("detection", {"visual_detection": detection, "investigation": {key: value for key, value in investigation.items() if key != "evidence"}})
         quality = _quality(_read_frames(control, max_frames=8), _read_frames(marked, max_frames=8))
         quality["ssim_windowed"] = quality.pop("ssim")
         quality["ms_ssim_3scale_approx"] = quality.pop("ms_ssim")
+        if on_progress:
+            on_progress("quality", {"quality_vs_control": quality})
         robustness = assess_video_robustness(original, marked, token, self._watermark_service.secret_key,
                                              algorithm=algorithm)
+        if on_progress:
+            on_progress("robustness", {"robustness_checks": robustness})
         paths = {"original": original, "control": control, "marked": marked, "residual": residual, "difference": difference}
         probes = {name: probe_video_limits(path) for name, path in paths.items()}
         timestamps = {name: video_frame_timestamps(path) for name, path in paths.items()}
@@ -93,32 +164,30 @@ class WatermarkDemoService:
             and frame_count > 0 and all(len(values) == frame_count for values in timestamps.values())
             and maximum_timestamp_drift < 0.25 / probes["original"]["fps"]
         )
-        variants = {
-            variant: f"/api/security/watermark/demo/video?video_id={video_id}&variant={variant}&generated_id={generated_id}"
-            for variant in ("original", "control", "watermarked", "residual", "difference", "detection_map")
-        }
         return {
             "demo": True, "pipeline": "CDNWM4", "algorithm": algorithm,
             "algorithm_id": algorithm_id, "fingerprint_scheme": claim.fingerprint_scheme,
             "video_id": video_id, "video_label": video["label"], "source": video.get("source"),
             "claim": claim.to_dict(), "issued_marker": visual_marker(token),
+            "ecc_payload": ecc_payload,
             "visual_detection": detection, "ledger_status": detection.get("forensic_status"),
+            "recovery_verdict": recovery["verdict"],
             "investigation": {key: value for key, value in investigation.items() if key != "evidence"},
             "quality_vs_control": quality, "video_variants": variants,
             "robustness_checks": robustness,
             "forensic_envelope": {
                 "format": "CDNWM4.<key_id>.<nonce+ciphertext+tag base64url>.<HMAC-SHA256 hex>",
-                "token": token,
                 "version": token_version,
                 "key_id": token_key_id,
+                "key_fingerprint": f"sha256:{key_fingerprint}",
+                "token_sha256": hashlib.sha256(token.encode("utf-8")).hexdigest(),
                 "algorithm": "AES-256-GCM + HMAC-SHA256 (HKDF-SHA256)",
-                "algorithm_key": self._watermark_service.secret_key,
                 "nonce_base64url": base64.urlsafe_b64encode(envelope[:12]).decode("ascii").rstrip("="),
                 "ciphertext_and_tag_base64url": base64.urlsafe_b64encode(envelope[12:]).decode("ascii").rstrip("="),
                 "hmac_sha256": token_mac,
                 "metadata": claim_metadata(token),
                 "claim_before_encryption": claim.to_dict(),
-                "claim_after_decryption": verified_claim.to_dict(),
+                "claim_after_decryption": recovery["claim"],
             },
             "media_payloads": {
                 "original": {

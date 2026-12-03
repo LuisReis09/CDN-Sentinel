@@ -32,7 +32,7 @@ export function ControlPanel({
     num_servers: config.num_servers > 0 ? config.num_servers : 4,
     num_clients: config.num_clients > 0 ? config.num_clients : 32,
     malicious_probability: config.malicious_probability ?? 0.25,
-    tick_interval_seconds: config.tick_interval_seconds ?? 1.25,
+    tick_interval_seconds: config.tick_interval_seconds ?? 0.25,
     monthly_client_price_usd: config.monthly_client_price_usd ?? 25,
     monthly_server_cost_usd: config.monthly_server_cost_usd ?? 100,
     monthly_fixed_cost_usd: config.monthly_fixed_cost_usd ?? 150,
@@ -66,7 +66,7 @@ export function ControlPanel({
       num_servers: config.num_servers > 0 ? config.num_servers : 4,
       num_clients: config.num_clients > 0 ? config.num_clients : 32,
       malicious_probability: config.malicious_probability ?? 0.25,
-      tick_interval_seconds: config.tick_interval_seconds ?? 1.25,
+      tick_interval_seconds: config.tick_interval_seconds ?? 0.25,
       monthly_client_price_usd: config.monthly_client_price_usd ?? 25,
       monthly_server_cost_usd: config.monthly_server_cost_usd ?? 100,
       monthly_fixed_cost_usd: config.monthly_fixed_cost_usd ?? 150,
@@ -208,12 +208,19 @@ export function ControlPanel({
     (item) => item.automatic,
   ).length;
   const tickInterval = Math.max(
-    0.5,
-    Math.min(5, form.tick_interval_seconds || 1.25),
+    0.25,
+    Math.min(4, form.tick_interval_seconds || 0.25),
   );
   const activeSimulation =
     status.initialized &&
     !["idle", "ended", "error"].includes(status.lifecycle);
+  const controlState = status.paused
+    ? "Pausada"
+    : status.lifecycle === "ended"
+      ? "Encerrada"
+      : status.initialized
+        ? "Em execução"
+        : "Aguardando";
 
   return (
     <aside className="control-panel panel">
@@ -222,7 +229,10 @@ export function ControlPanel({
           <p className="eyebrow">CONTROL PLANE</p>
           <h2>Orquestração</h2>
         </div>
-        <SlidersHorizontal size={18} className="muted" />
+        <span className={`control-heading-status ${activeSimulation ? "is-active" : ""}`}>
+          <span className={`status-dot ${status.paused ? "status-paused" : status.lifecycle === "ended" ? "status-stopped" : activeSimulation ? "status-live" : "status-offline"}`} />
+          {controlState}
+        </span>
       </div>
       <div className="control-status">
         <span
@@ -270,16 +280,20 @@ export function ControlPanel({
           value={form.malicious_probability}
           onValueChange={(value) => update("malicious_probability", value)}
         />
-        <NumericField
-          label="Intervalo do tick (s)"
-          value={tickInterval}
-          min={0.5}
-          max={5}
-          error={fieldErrors.tick_interval_seconds}
-          onValueChange={(value) => update("tick_interval_seconds", value)}
-        />
+        <label className={fieldErrors.tick_interval_seconds ? "field-error" : undefined}>
+          Intervalo do tick (s)
+          <select value={form.tick_interval_seconds} onChange={(event) => update("tick_interval_seconds", Number(event.target.value))}>
+            {![0.25, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4].includes(form.tick_interval_seconds) && (
+              <option value={form.tick_interval_seconds}>{form.tick_interval_seconds.toLocaleString("pt-BR")} s (valor atual)</option>
+            )}
+            {[0.25, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4].map((seconds) => (
+              <option key={seconds} value={seconds}>{seconds.toLocaleString("pt-BR")} s</option>
+            ))}
+          </select>
+          {fieldErrors.tick_interval_seconds && <small className="field-error-message">{fieldErrors.tick_interval_seconds}</small>}
+        </label>
         <small className="tick-hint">
-          O tick acelera o relógio e a telemetria agregada. Todos os clientes
+          Cada tick dispara um pulso real de atividade dos clientes, gestão e telemetria. Todos os clientes
           permanecem ativos; assistir mídia pelo cliente continua sendo uma
           requisição real e independente.
         </small>
@@ -361,11 +375,6 @@ export function ControlPanel({
           </button>
         )}
       </div>
-      <p className="control-feedback">
-        <Telescope size={13} /> Cada CDN monitora sua própria fila; a blacklist
-        só fica distribuída após gossip. Ao encerrar, o histórico abre em
-        /dashboard.
-      </p>
     </aside>
   );
 }
@@ -435,8 +444,8 @@ function validateForm(form: {
   if (!Number.isFinite(form.malicious_probability) || form.malicious_probability < 0 || form.malicious_probability > 1) {
     errors.malicious_probability = "Use um valor entre 0 e 1.";
   }
-  if (!Number.isFinite(form.tick_interval_seconds) || form.tick_interval_seconds < 0.5 || form.tick_interval_seconds > 5) {
-    errors.tick_interval_seconds = "Use um intervalo entre 0,5 e 5 segundos.";
+  if (!Number.isFinite(form.tick_interval_seconds) || form.tick_interval_seconds < 0.25 || form.tick_interval_seconds > 4) {
+    errors.tick_interval_seconds = "Use um intervalo entre 0,25 e 4 segundos.";
   }
   return errors;
 }

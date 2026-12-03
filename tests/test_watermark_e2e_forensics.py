@@ -33,7 +33,7 @@ class WatermarkE2EForensicsTests(unittest.TestCase):
         try:
             initialized = client.post(
                 "/api/control/simulation/init",
-                json={"num_servers": 1, "num_clients": 2, "malicious_probability": 0, "seed": 121, "base_node_port": 5921, "tick_interval_seconds": 5, "video_id": "youtube_clipped_videos"},
+                json={"num_servers": 1, "num_clients": 2, "malicious_probability": 0, "seed": 121, "base_node_port": 5921, "tick_interval_seconds": 4, "video_id": "youtube_clipped_videos"},
                 headers=operator_headers,
             )
             self.assertEqual(initialized.status_code, 201, initialized.get_json())

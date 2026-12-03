@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -384,24 +385,51 @@ class CDNNode:
             return {"accepted": True, "already_present": True, "propagated_to": propagated_to, "message_trace": message_trace}
         if int(message.get("hops", 8)) <= 0:
             return {"accepted": True, "already_present": False, "propagated_to": propagated_to, "message_trace": message_trace, "message_id": message_id}
-        for peer in list(self.peers):
+        targets = [peer for peer in self.peers if peer["server_id"] not in visited]
+
+        def propagate(peer: dict) -> tuple[dict, dict | None, Exception | None]:
+            """Deliver each gossip hop independently over authenticated HTTP.
+
+            Fan-out is concurrent only after the local node has accepted the
+            proof.  Every hop still pays its own simulated propagation delay,
+            encrypted envelope and peer signature; this merely avoids making
+            independent branches wait for each other serially.
+            """
             peer_id = peer["server_id"]
-            if peer_id in visited:
-                continue
             try:
-                message_id = message_id
                 distance = haversine_km(self.latitude, self.longitude, peer["latitude"], peer["longitude"])
                 sleep_for_distance(distance, self.latency_factor)
-                payload = {"entry": entry, "visited": visited, "message": {"message_id": message_id, "message_type": "BLACKLIST_ALERT", "from_server": self.server_id, "to_server": peer_id, "hops": max(0, int(message.get("hops", 8)) - 1)}}
-                response_body = self._post_peer(peer, "/internal/blacklist", payload)
-                propagated_to.extend(response_body.get("propagated_to", []))
-                message_trace.append({"message_id": message_id, "message_type": "BLACKLIST_ALERT", "from_server": self.server_id, "to_server": peer_id, "client_id": entry.get("client_id"), "status": "delivered", "payload_summary": "client_id + HMAC proof + issue time"})
-                message_trace.extend(response_body.get("message_trace", []))
-            except (requests.RequestException, ValueError, TypeError):
-                pending = {"key": f"{message_id}:{peer_id}", "peer": peer, "entry": entry, "visited": visited, "message": {"message_id": message_id, "message_type": "BLACKLIST_ALERT", "from_server": self.server_id, "to_server": peer_id, "hops": max(0, int(message.get("hops", 8)) - 1)}}
-                self.repository.queue_message(pending["key"], pending)
-                message_trace.append({"message_id": message_id, "message_type": "BLACKLIST_ALERT", "from_server": self.server_id, "to_server": peer_id, "client_id": entry.get("client_id"), "status": "retry_pending", "payload_summary": "client_id + HMAC proof + issue time"})
-                continue
+                payload = {
+                    "entry": entry,
+                    "visited": visited,
+                    "message": {
+                        "message_id": message_id,
+                        "message_type": "BLACKLIST_ALERT",
+                        "from_server": self.server_id,
+                        "to_server": peer_id,
+                        "hops": max(0, int(message.get("hops", 8)) - 1),
+                    },
+                }
+                return peer, self._post_peer(peer, "/internal/blacklist", payload), None
+            except (requests.RequestException, ValueError, TypeError) as exc:
+                return peer, None, exc
+
+        if targets:
+            # The topology has bounded degree, but cap local fan-out so a
+            # large classroom scenario cannot create unbounded worker bursts.
+            with ThreadPoolExecutor(max_workers=min(4, len(targets)), thread_name_prefix="blacklist-gossip") as executor:
+                futures = [executor.submit(propagate, peer) for peer in targets]
+                for future in as_completed(futures):
+                    peer, response_body, error = future.result()
+                    peer_id = peer["server_id"]
+                    if error is None and response_body is not None:
+                        propagated_to.extend(response_body.get("propagated_to", []))
+                        message_trace.append({"message_id": message_id, "message_type": "BLACKLIST_ALERT", "from_server": self.server_id, "to_server": peer_id, "client_id": entry.get("client_id"), "status": "delivered", "payload_summary": "client_id + HMAC proof + issue time"})
+                        message_trace.extend(response_body.get("message_trace", []))
+                        continue
+                    pending = {"key": f"{message_id}:{peer_id}", "peer": peer, "entry": entry, "visited": visited, "message": {"message_id": message_id, "message_type": "BLACKLIST_ALERT", "from_server": self.server_id, "to_server": peer_id, "hops": max(0, int(message.get("hops", 8)) - 1)}}
+                    self.repository.queue_message(pending["key"], pending)
+                    message_trace.append({"message_id": message_id, "message_type": "BLACKLIST_ALERT", "from_server": self.server_id, "to_server": peer_id, "client_id": entry.get("client_id"), "status": "retry_pending", "payload_summary": "client_id + HMAC proof + issue time"})
         return {"accepted": True, "already_present": False, "propagated_to": list(dict.fromkeys(propagated_to)), "message_trace": message_trace}
 
     def reconcile_blacklist(self, entries: list[dict]) -> dict:

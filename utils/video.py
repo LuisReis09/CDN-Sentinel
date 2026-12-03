@@ -7,6 +7,8 @@ import os
 import re
 import subprocess
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 from typing import Tuple
@@ -53,6 +55,16 @@ def _dataset_root() -> Path:
 
 def list_video_examples() -> list[dict[str, str]]:
     """Return valid local MP4 examples, including downloaded dataset clips."""
+    return [dict(item) for item in _cached_video_examples(
+        os.getenv("CDN_DATASET_ROOT", ""),
+        os.getenv("USE_BIGBUCKBUNNY_DATASET", "0"),
+        int(time.monotonic() // 30),
+    )]
+
+
+@lru_cache(maxsize=8)
+def _cached_video_examples(dataset_root: str, include_scikit: str, refresh_window: int) -> tuple[dict[str, str], ...]:
+    del dataset_root, include_scikit, refresh_window
     examples: list[dict[str, str]] = []
     for video_id, label, filename in VIDEO_CATALOG[:4]:
         path = MEDIA_ROOT / filename
@@ -103,7 +115,7 @@ def list_video_examples() -> list[dict[str, str]]:
                 "size_bytes": str(path.stat().st_size),
             }
         )
-    return examples
+    return tuple(examples)
 
 
 def choose_video_example(exclude_video_id: str | None = None) -> dict[str, str]:
@@ -280,9 +292,16 @@ def generate_forensic_variants(video_id: str, token: str, secret_key: str, algor
              "-vf", f"fps={source_fps:.6f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p", "-c:a", "aac", str(clip)],
             check=True, capture_output=True, timeout=180,
         )
-        transcode_video(clip, control, crf=24, preset="veryfast")
-        embed_video(clip, marked, token, secret_key, algorithm=algorithm,
-                    diagnostic_residual_path=residual)
+        # Both outputs read the same normalized source and write distinct
+        # files. Run the FFmpeg control transcode alongside frame embedding.
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="studio-encode") as executor:
+            control_job = executor.submit(transcode_video, clip, control, crf=24, preset="veryfast")
+            marked_job = executor.submit(
+                embed_video, clip, marked, token, secret_key,
+                algorithm=algorithm, diagnostic_residual_path=residual,
+            )
+            control_job.result()
+            marked_job.result()
         subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(control), "-i", str(marked),
              "-filter_complex", "[0:v]format=gbrp[a];[1:v]format=gbrp[b];[a][b]blend=all_expr='min(255,abs(A-B)*8)'[diff]",

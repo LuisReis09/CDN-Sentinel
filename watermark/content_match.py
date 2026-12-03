@@ -71,14 +71,20 @@ def frame_hashes(
 
 
 def match_claimed_content(suspect: Path, reference: Path) -> dict:
-    received = frame_hashes(suspect)
-    original = frame_hashes(reference)
+    suspect_duration = float(probe_video_limits(suspect)["duration_seconds"])
+    if suspect_duration < 1.5:
+        return {"status": "INCONCLUSIVE", "reason": "trecho curto demais para vincular o conteÃºdo", "matched_frames": 0}
+    # CDN delivery chunks are often two seconds long. Use the same bounded
+    # cadence for suspect and reference so both retain three ordered samples.
+    sample_interval = min(FORENSIC_SAMPLE_INTERVAL_SECONDS, suspect_duration / 2.5)
+    received = frame_hashes(suspect, sample_interval_seconds=sample_interval)
+    original = frame_hashes(reference, sample_interval_seconds=sample_interval)
     if len(received) < 3 or len(original) < 3:
         return {
             "status": "INCONCLUSIVE",
             "reason": "menos de três amostras temporais disponíveis",
             "matched_frames": 0,
-            "sample_interval_seconds": FORENSIC_SAMPLE_INTERVAL_SECONDS,
+            "sample_interval_seconds": sample_interval,
         }
     best = {"matched_frames": 0, "median_hamming": 64.0, "offset_samples": 0, "offset_seconds": 0.0, "fraction": 0.0}
     # Integer offsets support a partial clip and dropped edges.  A frame
@@ -104,14 +110,14 @@ def match_claimed_content(suspect: Path, reference: Path) -> dict:
                 "matched_frames": matched,
                 "median_hamming": float(np.median(distances)),
                 "offset_samples": offset,
-                "offset_seconds": round(offset * FORENSIC_SAMPLE_INTERVAL_SECONDS, 3),
+                "offset_seconds": round(offset * sample_interval, 3),
                 "fraction": round(fraction, 4),
             }
     status = "MATCH" if best["matched_frames"] >= 3 and best["fraction"] >= 0.6 else "INCONCLUSIVE"
     return {
         "status": status,
         **best,
-        "method": "ordered-2s-64bit-regional-hash-plus-luma-statistics",
-        "sample_interval_seconds": FORENSIC_SAMPLE_INTERVAL_SECONDS,
+        "method": f"ordered-{sample_interval:g}s-64bit-regional-hash-plus-luma-statistics",
+        "sample_interval_seconds": sample_interval,
         "threshold_hamming": 10,
     }

@@ -69,7 +69,10 @@ def create_app() -> Flask:
     @app.get("/api/auth/session")
     def operator_session():
         if not operator_auth:
-            return jsonify({"error": "secure mode is disabled"}), 404
+            # Local academic mode deliberately has no operator login. A
+            # successful capability response avoids a misleading 404 for the
+            # SPA while remaining distinct from a secure-mode identity.
+            return jsonify({"mode": "local", "auth_required": False})
         identity = g.operator_identity
         return jsonify({"username": identity["username"], "role": identity["role"], "csrf": identity["csrf"], "expires_at": identity["expires_at"]})
 

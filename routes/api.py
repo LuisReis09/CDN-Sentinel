@@ -16,7 +16,7 @@ from PIL import Image, UnidentifiedImageError
 from controllers.api_controller import ApiController
 from services.content_provider import default_content_id
 from services.stream_service import SimulationPausedError
-from utils.video import get_video_asset
+from utils.video import get_video_asset, list_video_examples
 from utils.video_watermark import probe_video_limits
 
 
@@ -69,7 +69,7 @@ def register_api_routes(api, controller: ApiController) -> None:
             "base_node_port": fields.Integer(description="Primeira porta dedicada aos nós", default=5101, min=1024, max=64000),
             "secret_key": fields.String(description="Chave HMAC da CDN", required=False),
             "video_id": fields.String(description="Identificador do conteúdo", default=default_content_id()),
-            "tick_interval_seconds": fields.Float(description="Intervalo real entre ticks do sistema, em segundos", default=1.25, min=0.5, max=5),
+            "tick_interval_seconds": fields.Float(description="Intervalo real entre pulsos de simulação, em segundos", default=1.25, min=0.25, max=4),
             "base_client_port": fields.Integer(description="Base opcional para processos de cliente", default=6101, min=1024, max=64000),
             "monthly_client_price_usd": fields.Float(description="Preço didático por cliente/mês em USD", default=25.0, min=0),
             "monthly_server_cost_usd": fields.Float(description="Custo didático por servidor/mês em USD", default=100.0, min=0),
@@ -91,7 +91,7 @@ def register_api_routes(api, controller: ApiController) -> None:
             "base_node_port": fields.Integer(description="Nova porta inicial", min=1024, max=64000),
             "base_client_port": fields.Integer(description="Nova base dos processos de cliente", min=1024, max=64000),
             "video_id": fields.String(description="Novo conteúdo simulado"),
-            "tick_interval_seconds": fields.Float(description="Intervalo real entre ticks do sistema, em segundos", min=0.5, max=5),
+            "tick_interval_seconds": fields.Float(description="Intervalo real entre pulsos de simulação, em segundos", min=0.25, max=4),
             "monthly_client_price_usd": fields.Float(description="Preço didático por cliente/mês em USD", min=0),
             "monthly_server_cost_usd": fields.Float(description="Custo didático por servidor/mês em USD", min=0),
             "monthly_fixed_cost_usd": fields.Float(description="Custo fixo didático/mês em USD", min=0),
@@ -538,6 +538,65 @@ def register_api_routes(api, controller: ApiController) -> None:
             except (FileNotFoundError, OSError, RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                 return {"error": str(exc)}, 503
 
+    @security.route("/watermark/demo/forensic/stream")
+    class WatermarkForensicStreamResource(Resource):
+        @security.doc(description="Entrega etapas reais do ensaio forense em NDJSON.")
+        def post(self):
+            payload = request.get_json(silent=True) or {}
+
+            def generate():
+                import queue
+                import threading
+
+                updates = queue.Queue()
+
+                def progress(stage, data):
+                    updates.put({"type": "stage", "stage": stage, "data": data})
+
+                def worker():
+                    try:
+                        result = controller.watermark_demo_service.run_forensic(payload, on_progress=progress)
+                        updates.put({"type": "result", "data": result})
+                    except Exception as exc:
+                        updates.put({"type": "error", "message": str(exc)})
+                    finally:
+                        updates.put(None)
+
+                threading.Thread(target=worker, name="forensic-studio-stream", daemon=True).start()
+                while True:
+                    update = updates.get()
+                    if update is None:
+                        break
+                    yield json.dumps(update, ensure_ascii=False) + "\n"
+
+            return Response(stream_with_context(generate()), mimetype="application/x-ndjson", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @security.route("/watermark/catalog")
+    class WatermarkCatalogResource(Resource):
+        @security.doc(description="Lista identificadores locais válidos para o Watermark Studio.")
+        def get(self):
+            """Expose only catalog IDs accepted by the forensic demonstration."""
+            catalog = list_video_examples()
+            query = str(request.args.get("query", "")).strip().casefold()[:100]
+            if query:
+                catalog = [item for item in catalog if query in item["video_id"].casefold() or query in item.get("label", "").casefold()]
+            try:
+                limit = max(1, min(40, int(request.args.get("limit", "20"))))
+            except ValueError:
+                limit = 20
+            return {
+                "videos": [
+                    {
+                        "video_id": item["video_id"],
+                        "label": item.get("label", item["video_id"]),
+                        "source": item.get("source", "local-fallback"),
+                    }
+                    for item in catalog[:limit]
+                ],
+                "total": len(catalog),
+                "truncated": len(catalog) > limit,
+            }
+
     @security.route("/watermark/demo/video")
     class WatermarkDemoVideoResource(Resource):
         @security.doc(description="Entrega o vídeo real Big Buck Bunny usado pelo laboratório independente.")
@@ -635,7 +694,11 @@ def register_api_routes(api, controller: ApiController) -> None:
         @observability.doc(description="Retorna um snapshot agregado para o dashboard administrativo.")
         def get(self):
             """Return dashboard data in one request."""
-            return controller.overview()
+            try:
+                client_limit = int(request.args.get("client_limit", 2_000))
+            except ValueError:
+                return {"error": "client_limit must be an integer"}, 400
+            return controller.overview(client_limit=max(0, min(client_limit, 2_000)))
 
     @observability.route("/realtime/stream")
     class RealtimeStreamResource(Resource):
@@ -646,10 +709,9 @@ def register_api_routes(api, controller: ApiController) -> None:
             def generate():
                 yield ": cdn-sentinel realtime connected\n\n"
                 while True:
-                    payload = controller.overview()
-                    # The map does not need the full 2,000-client sample on
-                    # every frame; the regular endpoint remains authoritative.
-                    payload["clients"] = payload.get("clients", [])[:600]
+                    # A bounded, real sample keeps a live browser map responsive;
+                    # status.clients_total remains the authoritative population.
+                    payload = controller.overview(client_limit=600)
                     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
                     yield f"event: overview\ndata: {encoded}\n\n"
                     # Keep the management view responsive after an action is

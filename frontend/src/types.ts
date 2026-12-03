@@ -632,12 +632,23 @@ export interface ManagementState {
 
 export interface ForensicStudio {
   pipeline: "CDNWM4";
+  video_id: string;
+  source?: string;
   algorithm: "qim3";
   algorithm_id: string;
   fingerprint_scheme: string;
   video_label: string;
   claim: Record<string, string | number>;
   issued_marker: string;
+  ecc_payload: {
+    marker_hex: string;
+    marker_bits: string;
+    synchronization_bits: string;
+    codeword_bits: string;
+    scheme: string;
+    payload_bit_count: number;
+    coded_bit_count: number;
+  };
   visual_detection: {
     status: string;
     marker?: string;
@@ -646,8 +657,23 @@ export interface ForensicStudio {
     ecc_corrected_bits?: number;
     frames_sampled?: number;
     forensic_status?: string;
+    frame_support?: number;
+    studio_recovery?: {
+      first_pass_status: string;
+      retry_status: string;
+      retry_adopted: boolean;
+      sample_interval_seconds: number;
+      soft_decode: boolean;
+    };
   };
   ledger_status: string;
+  recovery_verdict: {
+    status: "MATCH" | "MISMATCH" | "UNVERIFIED";
+    visual_status: string;
+    marker_matches_issued: boolean;
+    claim_matches_issued: boolean;
+    claim_recovered_from_video: boolean;
+  };
   investigation: {
     decision: string;
     attribution: string;
@@ -660,20 +686,36 @@ export interface ForensicStudio {
     ms_ssim_3scale_approx: number;
     region_mean_abs_luma_max: number;
   };
-  robustness_checks: Array<{ filter: string; filter_id: string; status: string; survives: boolean; bits_correct: number; bits_total: number }>;
+  robustness_checks: Array<{
+    filter: string;
+    filter_id: string;
+    intensity?: string;
+    status: string;
+    recovery_class?: "strong" | "weak-exact" | "miss";
+    survives: boolean;
+    bits_correct: number;
+    bits_total: number;
+    confidence?: number;
+    frame_support?: number;
+    marker?: string;
+    recovered_marker?: string;
+    sample_generated?: boolean;
+    sample_interval_seconds?: number;
+    soft_decode?: boolean;
+  }>;
   forensic_envelope: {
     format: string;
-    token: string;
     version: string;
     key_id: string;
+    key_fingerprint: string;
+    token_sha256: string;
     algorithm: string;
-    algorithm_key: string;
     nonce_base64url: string;
     ciphertext_and_tag_base64url: string;
     hmac_sha256: string;
     metadata: Record<string, string | number>;
     claim_before_encryption: Record<string, string | number>;
-    claim_after_decryption: Record<string, string | number>;
+    claim_after_decryption: Record<string, string | number> | null;
   };
   media_payloads: {
     original: { sha256: string; size_bytes: number; prefix_base64: string };

@@ -179,6 +179,7 @@ class ApiController:
                 "simulation_mode": "gamification",
                 "seed": int(payload.get("seed", 2026)),
                 "tick_interval_seconds": 1.25,
+                "malicious_probability": 0.25,
             })
         else:
             # Scenario transitions are isolated experiments: freeze producers,
@@ -198,6 +199,7 @@ class ApiController:
                 "demand_rps_per_client": 1.0,
                 "simulation_mode": "gamification",
                 "tick_interval_seconds": 1.25,
+                "malicious_probability": 0.25,
             }
             if int(current.config.get("num_servers", len(current.servers))) < 3:
                 desired["num_servers"] = 3
@@ -208,6 +210,7 @@ class ApiController:
             }
             if changes:
                 self.update_simulation(changes)
+            self.simulation_controller.reseed_client_risk(int(payload.get("seed", 2026)), 0.25)
             refreshed = self.repository.snapshot_without_clients()
             tick_interval = refreshed.config.get("tick_interval_seconds", 1.25)
             self.monitor_service.start([server.to_dict() for server in refreshed.servers.values()], tick_interval)
@@ -298,7 +301,7 @@ class ApiController:
         self.simulation_controller.refresh_servers()
         return [entry.to_dict() for entry in self.repository.blacklist_values()]
 
-    def clients(self) -> list[dict]:
+    def clients(self, limit: int = 2_000) -> list[dict]:
         # Keep the control-plane payload bounded; status.clients_total remains
         # the authoritative count for large simulations.
         state = self.repository.snapshot_without_clients()
@@ -319,7 +322,7 @@ class ApiController:
                 "blacklist_permanent": client.client_id in permanent_blacklist,
             }
             for client in self.repository.client_sample(
-                2_000,
+                max(0, min(int(limit), 2_000)),
                 priority_ids=delivery_blocked | permanent_blacklist,
             )
         ]
@@ -343,7 +346,7 @@ class ApiController:
     def traffic(self) -> list[dict]:
         return list(self.repository.snapshot().traffic)
 
-    def overview(self) -> dict:
+    def overview(self, client_limit: int = 2_000) -> dict:
         # Refresh the process facts first, then calculate service health from
         # the same telemetry snapshot.  Returning the old order made the map
         # and health history disagree by one poll (and often stay green).
@@ -364,7 +367,7 @@ class ApiController:
         return {
             "status": status,
             "servers": servers,
-            "clients": self.clients(),
+            "clients": self.clients(client_limit),
             "blacklist": blacklist,
             "temporary_blacklist": [
                 entry for entry in state.temporary_blacklist.values()
@@ -396,7 +399,20 @@ class ApiController:
         return self.watermark_service.detect_image(image)
 
     def detect_watermark_video(self, path) -> dict:
-        return self.watermark_service.detect_video(path)
+        # CDN deliveries use CDNWM4/QIM3. The historical detector only
+        # checks the legacy visual format and can consequently miss a clip
+        # that this CDN has just issued. The forensic path tries the
+        # supported visual algorithms and promotes a result only after an
+        # exact marker-to-ledger association.
+        return self.watermark_service.detect_forensic_video(
+            path,
+            algorithm="auto",
+            sample_interval_seconds=1.0,
+            # Keep the calibrated decoder in the public path. Soft decoding
+            # remains an experiment until it has an independently validated
+            # false-positive and robustness gain.
+            qim3_soft_decode=False,
+        )
 
     def watermark_demo(self, payload: dict) -> dict:
         return self.watermark_demo_service.run(payload)

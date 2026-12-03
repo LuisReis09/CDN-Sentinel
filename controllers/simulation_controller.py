@@ -633,6 +633,10 @@ class SimulationController:
         state.traffic.clear()
         state.metrics_history.clear()
         for client in state.clients.values():
+            # A new scenario begins before any new forensic conviction. A
+            # client banned in the prior experiment must be eligible again.
+            client.active = True
+            client.online = True
             client.videos_consumed = 0
             client.last_activity_at = None
             client.watch_history.clear()
@@ -642,7 +646,6 @@ class SimulationController:
             client.feedback_score = 0.0
             client.feedback_latency_avg_ms = 0.0
             client.requests_generated = 0
-            client.online = client.active
         for server in state.servers.values():
             server.requests_total = 0
             server.simulated_requests_total = 0
@@ -666,6 +669,27 @@ class SimulationController:
             "reason": "management scenario isolation",
         })
         return self.status()
+
+    def reseed_client_risk(self, seed: int, malicious_probability: float) -> int:
+        """Assign observable risk for a new seeded scenario, before workers resume."""
+        state = self._repository.state_ref()
+        rng = random.Random(int(seed) ^ 0xC0D5)
+        count = 0
+        for client in sorted(state.clients.values(), key=lambda item: item.client_id):
+            client.malicious = rng.random() < malicious_probability
+            if client.malicious:
+                count += 1
+                client.piracy_intent_probability = round(rng.uniform(0.35, 0.95), 3)
+                client.piracy_attempt_probability = round(rng.uniform(0.25, 0.8), 3)
+                client.piracy_publish_probability = round(rng.uniform(0.3, 0.9), 3)
+                client.piracy_detection_probability = round(rng.uniform(0.8, 1.0), 3)
+            else:
+                client.piracy_intent_probability = 0.0
+                client.piracy_attempt_probability = 0.0
+                client.piracy_publish_probability = 0.0
+                client.piracy_detection_probability = 0.0
+        self._repository.append_event({"type": "scenario_risk_seeded", "at": time.time(), "seed": int(seed), "malicious_clients": count})
+        return count
 
     def end(self, reason: str = "operator") -> dict:
         state = self._repository.state_ref()
@@ -692,6 +716,9 @@ class SimulationController:
         self.shutdown_nodes()
         for server in state.servers.values():
             server.status = "stopped"
+            server.health_status = "stopped"
+            server.lifecycle_status = "stopped"
+            server.process_id = None
             server.load = 0
         for client in state.clients.values():
             client.online = False

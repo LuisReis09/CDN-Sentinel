@@ -14,7 +14,7 @@ export function WatermarkPage({
       <header className="watermark-page__hero">
         <div>
           <p className="eyebrow">WATERMARKING · AMBIENTE DE ESTUDO</p>
-          <h1>Watermark Lab</h1>
+          <h1>Watermark Studio</h1>
           <p className="page-lead">
             Um espaço independente para observar como uma marca visual é criada,
             recuperada e verificada em um clipe real, sem representar a interface da CDN.

@@ -50,11 +50,19 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 export const api = {
   authSession: async (): Promise<{ username: string; role: string } | null> => {
     const response = await fetch(`${API_BASE}/auth/session`, { credentials: "same-origin" });
-    if (response.status === 404) return null; // Explicit local academic mode.
     if (!response.ok) throw new Error("Sessão de operador necessária.");
-    const session = await response.json();
+    const session = await response.json() as {
+      mode?: string;
+      username?: string;
+      role?: string;
+      csrf?: string;
+    };
+    if (session.mode === "local") return null;
+    if (!session.username || !session.role || !session.csrf) {
+      throw new Error("Resposta de sessão inválida.");
+    }
     csrfToken = session.csrf;
-    return session;
+    return { username: session.username, role: session.role };
   },
   login: async (username: string, password: string) => {
     const session = await request<{ username: string; role: string; csrf: string }>("/auth/login", {
@@ -174,6 +182,56 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  forensicStudioStream: async (
+    payload: { algorithm: "qim3"; video_id?: string },
+    onStage: (stage: string, data: Record<string, unknown>) => void,
+  ): Promise<ForensicStudio> => {
+    const response = await fetch(`${API_BASE}/security/watermark/demo/forensic/stream`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        ...(csrfToken ? { "X-CDN-CSRF": csrfToken } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    if (response.status === 404) {
+      throw new Error("A rota do Studio não existe no backend em execução. Reinicie o Flask na porta 5000 para carregar a versão atual.");
+    }
+    if (!response.ok || !response.body) throw new Error(`Falha ao iniciar o ensaio (HTTP ${response.status}).`);
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let result: ForensicStudio | null = null;
+    const receive = (line: string) => {
+      if (!line.trim()) return;
+      const event = JSON.parse(line) as { type: string; stage?: string; data?: Record<string, unknown>; message?: string };
+      if (event.type === "error") throw new Error(event.message ?? "O ensaio falhou.");
+      if (event.type === "stage" && event.stage) onStage(event.stage, event.data ?? {});
+      if (event.type === "result") result = event.data as unknown as ForensicStudio;
+    };
+    try {
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        lines.forEach(receive);
+      }
+      receive(buffer + decoder.decode());
+    } finally {
+      reader.releaseLock();
+    }
+    if (!result) throw new Error("O backend encerrou o ensaio sem resultado.");
+    return result;
+  },
+  watermarkCatalog: (query = "", limit = 20) =>
+    request<{
+      videos: Array<{ video_id: string; label: string }>;
+      total: number;
+      truncated: boolean;
+    }>(`/security/watermark/catalog?query=${encodeURIComponent(query)}&limit=${limit}`),
   watermarkVideoUrl: (
     videoId = "cdn_sentinel_demo",
     variant: "original" | "watermarked" | "difference" = "original",

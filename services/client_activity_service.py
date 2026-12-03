@@ -35,7 +35,7 @@ class ClientActivityService:
 
     def start(self, tick_interval_seconds: float = 1.25) -> None:
         self.stop()
-        self._tick_interval_seconds = max(0.5, float(tick_interval_seconds))
+        self._tick_interval_seconds = max(0.25, float(tick_interval_seconds))
         self._stop_event.clear()
         self._thread = threading.Thread(target=self._run, name="client-activity-simulator", daemon=True)
         self._thread.start()
@@ -48,7 +48,7 @@ class ClientActivityService:
 
     def configure_tick_interval(self, tick_interval_seconds: float) -> None:
         """Change the cadence for the next wait without recreating the worker."""
-        self._tick_interval_seconds = max(0.5, float(tick_interval_seconds))
+        self._tick_interval_seconds = max(0.25, float(tick_interval_seconds))
 
     def _run(self) -> None:
         tick = 0
@@ -86,7 +86,7 @@ class ClientActivityService:
         are coalesced per server, which keeps a 100k-client run bounded while
         preserving demand conservation and local bottlenecks.
         """
-        interval = max(0.5, float(self._tick_interval_seconds))
+        interval = max(0.25, float(self._tick_interval_seconds))
         now = time.time()
         blocked = {
             client_id for client_id, entry in state.temporary_blacklist.items()

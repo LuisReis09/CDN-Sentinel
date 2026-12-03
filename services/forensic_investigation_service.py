@@ -25,7 +25,7 @@ class ForensicInvestigationService:
         self._watermark_service = watermark_service
         self._catalog = HybridContentProvider()
 
-    def investigate_video(self, path: str | Path, *, source: str = "authorized-upload", algorithm: str = "auto") -> dict[str, Any]:
+    def investigate_video(self, path: str | Path, *, source: str = "authorized-upload", algorithm: str = "auto", studio_recovery: bool = False) -> dict[str, Any]:
         media_path = Path(path).resolve()
         if not media_path.is_file():
             raise FileNotFoundError(str(media_path))
@@ -43,6 +43,30 @@ class ForensicInvestigationService:
             evidence = {"status": "ERROR", "reason": "detector_failed", "error_type": type(exc).__name__}
         if not isinstance(evidence, dict):
             evidence = {"status": "ERROR", "reason": "invalid_detector_result"}
+        if studio_recovery and algorithm == "qim3" and evidence.get("forensic_status") != "VALID":
+            # A four-second Studio clip can have only three samples at the
+            # normal two-second cadence. Retry on independent frames with
+            # SECDED soft decoding; attribution still needs an exact marker
+            # in the signed claim ledger. No issued token is passed to this
+            # detector and the video bytes are untouched.
+            first_status = evidence.get("forensic_status", evidence.get("status"))
+            recovery = self._watermark_service.detect_forensic_video(
+                media_path, algorithm="qim3", max_frames=16,
+                sample_interval_seconds=0.25, qim3_soft_decode=True,
+                allow_weak_exact_ledger=True,
+            )
+            if recovery.get("forensic_status") == "VALID":
+                evidence = recovery
+            evidence = {
+                **evidence,
+                "studio_recovery": {
+                    "first_pass_status": first_status,
+                    "retry_status": recovery.get("forensic_status", recovery.get("status")),
+                    "retry_adopted": recovery.get("forensic_status") == "VALID",
+                    "sample_interval_seconds": 0.25,
+                    "soft_decode": True,
+                },
+            }
         content_match: dict[str, Any] | None = None
         if evidence.get("forensic_status") == "VALID" and evidence.get("claim"):
             try:

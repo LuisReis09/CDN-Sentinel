@@ -303,16 +303,16 @@ function ClientMarker({
       : "active";
   const colors = {
     active: { color: "#8fc8ff", fillColor: "#1763a1" },
-    dangerous: { color: "#ffd08b", fillColor: "#b5682e" },
+    dangerous: { color: "#fff3a0", fillColor: "#e1b52e" },
     banned: { color: "#ff6177", fillColor: "#a52b47" },
     quarantined: { color: "#a5afba", fillColor: "#5b6672" },
   }[state];
   return (
     <CircleMarker
       center={[client.latitude, client.longitude]}
-      radius={banned ? 7 : 5}
+      radius={banned || dangerous ? 7 : 5}
       eventHandlers={{ click: onSelect }}
-      pathOptions={{ ...colors, fillOpacity: 0.88, weight: 1.5 }}
+      pathOptions={{ ...colors, fillOpacity: 0.94, weight: dangerous ? 2 : 1.5 }}
     >
       <Popup>
         <strong>{client.client_id}</strong>

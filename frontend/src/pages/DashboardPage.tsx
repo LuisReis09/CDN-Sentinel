@@ -1,4 +1,4 @@
-import { Activity, Ban, Globe2, HeartPulse, Network, Server, Users } from "lucide-react";
+import { Activity, Ban, Globe2, HeartPulse, Network, Power, Server, Users } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import { ControlPanel } from "../components/ControlPanel";
@@ -37,6 +37,7 @@ export function DashboardPage({
     longitude: number;
   } | null>(null);
   const [placementBusy, setPlacementBusy] = useState(false);
+  const [powerBusy, setPowerBusy] = useState<string | null>(null);
   const observedLatencies = overview.recent_traffic
     .map((item) => item.end_to_end_ms)
     .filter((value): value is number => typeof value === "number");
@@ -131,7 +132,11 @@ export function DashboardPage({
           <span
             className={`status-dot ${connected ? "status-live" : "status-offline"}`}
           />
-          {connected ? "control plane online" : "backend desconectado"}
+          {connected
+            ? status.lifecycle === "ended"
+              ? "simulaÃ§Ã£o encerrada"
+              : "control plane online"
+            : "backend desconectado"}
         </div>
       </header>
       <section className="metric-grid">
@@ -246,6 +251,18 @@ export function DashboardPage({
         servers={visibleServers}
         selected={activeNode}
         onSelect={setActiveNode}
+        powerBusy={powerBusy}
+        onTogglePower={async (server) => {
+          setPowerBusy(server.server_id);
+          try {
+            await api.injectFault(server.server_id, { offline: !Boolean(server.fault?.offline) });
+            await onRefresh();
+          } catch (cause) {
+            onError(cause instanceof Error ? cause.message : "Falha ao alterar o nó CDN.");
+          } finally {
+            setPowerBusy(null);
+          }
+        }}
       />
       <ScalabilityPanel status={status} />
       {placement && (
@@ -262,6 +279,7 @@ export function DashboardPage({
   );
 }
 
+
 function EmptyState({ text }: { text: string }) {
   return (
     <div className="empty-state">
@@ -275,10 +293,14 @@ function NodeHealthPanel({
   servers,
   selected,
   onSelect,
+  powerBusy,
+  onTogglePower,
 }: {
   servers: ServerNode[];
   selected: string | null;
   onSelect: (id: string | null) => void;
+  powerBusy: string | null;
+  onTogglePower: (server: ServerNode) => void;
 }) {
   return (
     <section className="panel node-health-panel">
@@ -291,18 +313,13 @@ function NodeHealthPanel({
       </div>
       <div className="node-health-list">
         {servers.map((server) => (
-          <button
+          <div
             className={`node-health-row ${selected === server.server_id ? "node-health-row-active" : ""}`}
             key={server.server_id}
-            onClick={() =>
-              onSelect(selected === server.server_id ? null : server.server_id)
-            }
           >
             <span className={`status-dot ${serverTone(server)}`} />
             <span className="node-health-main">
-              <strong>
-                {server.server_id} · {server.city}
-              </strong>
+              <strong><button type="button" className="node-health-select" onClick={() => onSelect(selected === server.server_id ? null : server.server_id)}>{server.server_id} · {server.city}</button></strong>
               <small>
                 {server.role ?? "edge"} · {server.process_mode ?? "http"} · PID {server.process_id ?? "—"} · porta {server.port} · uptime{" "}
                 {Math.round(server.uptime_seconds ?? 0)}s · {server.health_status ?? server.status} · {server.peer_ids?.length ?? 0} peers · cache {Math.round((server.cache_hit_rate ?? 0) * 100)}%
@@ -330,7 +347,8 @@ function NodeHealthPanel({
               <small>blacklist local</small>
               <small>{server.cache_hits ?? 0} hits · {server.cache_misses ?? 0} misses</small>
             </span>
-          </button>
+            <button type="button" className={`node-power-button ${server.fault?.offline ? "is-off" : ""}`} title={server.fault?.offline ? "Reativar nó CDN" : "Desativar nó CDN"} aria-label={server.fault?.offline ? `Reativar ${server.server_id}` : `Desativar ${server.server_id}`} disabled={powerBusy === server.server_id} onClick={() => onTogglePower(server)}><Power size={15} /><span>{server.fault?.offline ? "ON" : "OFF"}</span></button>
+          </div>
         ))}
         {servers.length === 0 && (
           <EmptyState text="Inicialize uma topologia para observar os processos." />

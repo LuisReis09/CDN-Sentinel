@@ -115,7 +115,7 @@ class WatermarkSecurityTests(unittest.TestCase):
                     content_type="multipart/form-data",
                 )
         self.assertEqual(detected_video.status_code, 200, detected_video.get_json())
-        self.assertEqual(detected_video.get_json()["status"], "VALID")
+        self.assertEqual(detected_video.get_json()["status"], "VALID", (visual_marker(video_token), detected_video.get_json()))
         self.assertEqual(detected_video.get_json()["visual_hamming_distance"], 0)
 
     def test_registry_persists_and_near_marker_is_not_attributed(self):
