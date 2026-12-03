@@ -11,6 +11,7 @@ from services.monitor_service import MonitorService
 from services.stream_service import StreamService
 from services.watermark_demo_service import WatermarkDemoService
 from services.client_activity_service import ClientActivityService
+from services.huggingface_video import HuggingFaceVideoCatalog
 from controllers.simulation_controller import SimulationController
 from management.scenarios import SCENARIOS
 
@@ -29,6 +30,7 @@ class ApiController:
         forensic_investigation_service=None,
         hls_ab_service=None,
         management_engine=None,
+        video_catalog: HuggingFaceVideoCatalog | None = None,
     ) -> None:
         self.repository = repository
         self.simulation_controller = simulation_controller
@@ -41,6 +43,7 @@ class ApiController:
         self.forensic_investigation_service = forensic_investigation_service
         self.hls_ab_service = hls_ab_service
         self.management_engine = management_engine
+        self.video_catalog = video_catalog or HuggingFaceVideoCatalog()
         self.leak_service.set_on_leak(self.monitor_service.notify_leak)
         self.leak_service.set_on_quarantine(
             self.monitor_service.quarantine_client,
@@ -403,6 +406,9 @@ class ApiController:
 
     def watermark_forensic_demo(self, payload: dict) -> dict:
         return self.watermark_demo_service.run_forensic(payload)
+
+    def list_huggingface_videos(self, offset: int, length: int) -> dict:
+        return self.video_catalog.list_videos(offset, length)
 
     def investigate_video(self, path, *, source: str = "authorized-upload", algorithm: str = "auto") -> dict:
         if not self.forensic_investigation_service:

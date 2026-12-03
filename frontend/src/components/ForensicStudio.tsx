@@ -16,17 +16,20 @@ import {
   Video,
 } from "lucide-react";
 import { api } from "../api";
-import type { ForensicStudio as StudioResult } from "../types";
+import { NoiseVideoPreview } from "./NoiseVideoPreview";
+import type {
+  ForensicStudio as StudioResult,
+  HuggingFaceVideo,
+  HuggingFaceVideoPage,
+} from "../types";
 
-const videoKeys = ["original", "control", "watermarked", "residual", "difference"] as const;
+const videoKeys = ["original", "residual", "watermarked"] as const;
 type VideoKey = (typeof videoKeys)[number];
 
 const variants: Record<VideoKey, { label: string; description: string }> = {
   original: { label: "Original", description: "Os quatro segundos-base do clipe, antes da codificação comparativa e sem marca." },
-  control: { label: "Controle", description: "O mesmo clipe, recomprimido em H.264/CRF24 sem watermark. Ele isola o efeito normal do codec." },
-  watermarked: { label: "Marcado", description: "A mesma codificação do controle, com o marcador CDNWM4/QIM3 gravado nos coeficientes DCT." },
-  residual: { label: "Resíduo", description: "A diferença original→marcado antes do H.264, em escala 8×: onde o QIM3 alterou pixels para carregar bits." },
-  difference: { label: "Diferença", description: "A diferença controle→marcado depois de ambas as codificações, em escala 8×: o sinal que sobrevive ao codec." },
+  watermarked: { label: "Watermark normal (invisível)", description: "Vídeo com o marcador CDNWM4/QIM3 real gravado nos coeficientes DCT; o ruído não é perceptível a olho nu." },
+  residual: { label: "Watermark exagerada", description: "Resíduo da inserção antes do H.264, amplificado em 8× para tornar visível o padrão; é uma visualização diagnóstica." },
 };
 
 export function ForensicStudio({ onError }: { onError: (message: string) => void }) {
@@ -36,7 +39,11 @@ export function ForensicStudio({ onError }: { onError: (message: string) => void
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(4);
   const [selectedVariant, setSelectedVariant] = useState<VideoKey>("watermarked");
+  const [catalogPage, setCatalogPage] = useState<HuggingFaceVideoPage | null>(null);
+  const [selectedCatalogVideoId, setSelectedCatalogVideoId] = useState<number | null>(null);
+  const [catalogBusy, setCatalogBusy] = useState(false);
   const players = useRef<Record<string, HTMLVideoElement | null>>({});
+  const catalogPageSize = 10;
 
   useEffect(() => {
     if (!result) return;
@@ -55,13 +62,33 @@ export function ForensicStudio({ onError }: { onError: (message: string) => void
     return () => window.clearInterval(timer);
   }, [result]);
 
+  async function loadCatalog(offset = 0) {
+    setCatalogBusy(true);
+    try {
+      const page = await api.huggingFaceVideos(offset, catalogPageSize);
+      setCatalogPage(page);
+      setSelectedCatalogVideoId(page.videos[0]?.id ?? null);
+    } catch (error) {
+      onError(
+        error instanceof Error
+          ? error.message
+          : "Falha ao consultar o catálogo Hugging Face.",
+      );
+    } finally {
+      setCatalogBusy(false);
+    }
+  }
+
   async function run() {
     setBusy(true);
     setResult(null);
     setPlaying(false);
     setSelectedVariant("watermarked");
     try {
-      setResult(await api.forensicStudio({ algorithm: "qim3" }));
+      setResult(await api.forensicStudio({
+        algorithm: "qim3",
+        video_id: selectedCatalogVideo ? `hf-row-${selectedCatalogVideo.id}` : undefined,
+      }));
       setTime(0);
     } catch (error) {
       onError(error instanceof Error ? error.message : "Falha no Studio CDNWM4.");
@@ -96,9 +123,94 @@ export function ForensicStudio({ onError }: { onError: (message: string) => void
 
   const detection = result?.visual_detection;
   const selected = variants[selectedVariant];
+  const selectedCatalogVideo = catalogPage?.videos.find(
+    (video: HuggingFaceVideo) => video.id === selectedCatalogVideoId,
+  );
 
   return (
     <section className="forensic-studio" aria-label="Laboratório de watermark CDNWM4">
+
+      <section className="forensic-studio__remote-catalog" aria-label="Catálogo remoto do Hugging Face">
+        <div className="forensic-studio__remote-catalog-heading">
+          <div>
+            <p className="eyebrow">HUGGING FACE DATASET</p>
+            <h3>Pré-visualização dos clipes</h3>
+          </div>
+          <button
+            className="button button-secondary"
+            type="button"
+            onClick={() => void loadCatalog(catalogPage?.offset ?? 0)}
+            disabled={catalogBusy}
+          >
+            {catalogBusy
+              ? "Consultando catálogo…"
+              : catalogPage
+                ? "Atualizar clipes"
+                : "Carregar clipes"}
+          </button>
+        </div>
+        <p className="forensic-studio__remote-catalog-note">
+          A lista consulta metadados e permite pré-visualizar o clipe remoto. Ao executar o ensaio, o backend baixa o clipe em blocos para um arquivo temporário e aplica o pipeline de watermark.
+        </p>
+        {catalogPage && catalogPage.videos.length === 0 && (
+          <p className="forensic-studio__remote-catalog-note" role="status">
+            Nenhum vídeo foi retornado nesta página.
+          </p>
+        )}
+        {catalogPage && catalogPage.videos.length > 0 && (
+          <>
+            <div className="forensic-studio__remote-catalog-controls">
+              <label>
+                Clipe
+                <select
+                  aria-label="Selecionar clipe remoto do Hugging Face"
+                  value={selectedCatalogVideoId ?? ""}
+                  onChange={(event) => setSelectedCatalogVideoId(Number(event.target.value))}
+                >
+                  {catalogPage.videos.map((video) => (
+                    <option key={video.id} value={video.id}>
+                      Clipe {video.id + 1}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="button button-ghost"
+                type="button"
+                onClick={() => void loadCatalog(Math.max(0, catalogPage.offset - catalogPageSize))}
+                disabled={catalogBusy || catalogPage.offset === 0}
+              >
+                Anterior
+              </button>
+              <button
+                className="button button-ghost"
+                type="button"
+                onClick={() => void loadCatalog(catalogPage.offset + catalogPageSize)}
+                disabled={catalogBusy || catalogPage.total === null || catalogPage.offset + catalogPageSize >= catalogPage.total}
+              >
+                Próxima página
+              </button>
+              {catalogPage.total !== null && (
+                <span className="standalone-badge">
+                  {catalogPage.offset + 1}–{Math.min(catalogPage.offset + catalogPageSize, catalogPage.total)} de {catalogPage.total}
+                </span>
+              )}
+            </div>
+            {selectedCatalogVideo && (
+              <div className="forensic-studio__remote-preview">
+                <NoiseVideoPreview
+                  videoUrl={selectedCatalogVideo.video_url}
+                  variant="original"
+                  label={`Clipe ${selectedCatalogVideo.id + 1} · Hugging Face`}
+                  description="MP4 remoto; não passa pelo backend de mídia local"
+                  preload="metadata"
+                  controls
+                />
+              </div>
+            )}
+          </>
+        )}
+      </section>
 
       <div className="forensic-studio__setup">
         <div className="forensic-studio__algorithm">
@@ -110,7 +222,7 @@ export function ForensicStudio({ onError }: { onError: (message: string) => void
           </div>
         </div>
         <button className="button button-primary forensic-studio__run" type="button" onClick={() => void run()} disabled={busy}>
-          <CirclePlay size={16} /> {busy ? "Gerando e verificando…" : "Executar demonstração"}
+          <CirclePlay size={16} /> {busy ? "Gerando e verificando…" : selectedCatalogVideo ? "Aplicar watermark ao clipe selecionado" : "Executar demonstração local"}
         </button>
       </div>
 

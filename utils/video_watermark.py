@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import subprocess
 import tempfile
@@ -27,6 +28,9 @@ from utils.image_watermark import (
     marker_bits,
     visual_marker,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 # H.264 quantization on the compact 320p simulator clips can erase the legacy
@@ -203,7 +207,7 @@ def temporal_sample_indices(
 def _frame_command(path: Path, width: int, height: int, fps: float) -> list[str]:
     return [
         "ffmpeg", "-v", "error", "-i", str(path),
-        "-vsync", "0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+        "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
     ]
 
 
@@ -248,11 +252,15 @@ def embed_video(
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         processed = 0
+        decoder = None
+        decoder_stderr_file = None
         try:
+            decoder_stderr_path = Path(temporary) / "decoder-stderr.log"
+            decoder_stderr_file = decoder_stderr_path.open("w+b")
             decoder = subprocess.Popen(
                 _frame_command(source, width, height, fps),
                 stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stderr=decoder_stderr_file,
             )
             assert decoder.stdout is not None
             assert encoder.stdin is not None
@@ -280,8 +288,19 @@ def embed_video(
                 processed += 1
             decoder.stdout.close()
             decoder_result = decoder.wait(timeout=30)
+            decoder_stderr_file.flush()
             if decoder_result:
-                raise RuntimeError("ffmpeg não conseguiu decodificar o vídeo de origem")
+                decoder_stderr_file.seek(0)
+                decoder_error = decoder_stderr_file.read().decode("utf-8", errors="replace").strip()
+                decoder_error = decoder_error[-4000:] or "sem detalhes no stderr"
+                logger.error(
+                    "FFmpeg decoder failed: exit_code=%s source=%s frames_processed=%s stderr=%s",
+                    decoder_result, source, processed, decoder_error,
+                )
+                raise RuntimeError(
+                    f"ffmpeg falhou ao decodificar o clipe (exit code {decoder_result}; "
+                    f"frames lidos {processed}): {decoder_error}"
+                )
             encoder.stdin.close()
             encoder_result = encoder.wait(timeout=120)
             if encoder_result:
@@ -304,6 +323,11 @@ def embed_video(
                 timeout=180,
             )
         finally:
+            if decoder is not None and decoder.poll() is None:
+                decoder.kill()
+                decoder.wait()
+            if decoder_stderr_file is not None:
+                decoder_stderr_file.close()
             if encoder.poll() is None:
                 encoder.kill()
             if residual_encoder is not None and residual_encoder.poll() is None:
@@ -354,7 +378,7 @@ def detect_video(
     command = [
         "ffmpeg", "-v", "error", "-i", str(path),
         "-vf", f"select='{select_expression}',scale={detection_width}:{detection_height}",
-        "-vsync", "0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+        "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
     ]
     frame_size = detection_width * detection_height * 3
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)

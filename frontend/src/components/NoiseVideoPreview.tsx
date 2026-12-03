@@ -10,9 +10,13 @@ interface NoiseVideoPreviewProps {
   onLoadedMetadata?: (duration: number) => void;
   onPlay?: () => void;
   onPause?: () => void;
+  autoPlay?: boolean;
+  loop?: boolean;
+  preload?: "none" | "metadata" | "auto";
+  controls?: boolean;
 }
 
-/** Plays the exact MP4 variant returned by the backend media catalog. */
+/** Plays an MP4 asset from either a local or remote video catalog. */
 export function NoiseVideoPreview({
   videoUrl,
   label,
@@ -23,6 +27,10 @@ export function NoiseVideoPreview({
   onLoadedMetadata,
   onPlay,
   onPause,
+  autoPlay = false,
+  loop = false,
+  preload = "metadata",
+  controls = true,
 }: NoiseVideoPreviewProps) {
   const [unavailable, setUnavailable] = useState(false);
 
@@ -36,7 +44,7 @@ export function NoiseVideoPreview({
         {unavailable ? (
           <div className="noise-video__fallback">
             <strong>MÍDIA INDISPONÍVEL</strong>
-            <span>O backend não entregou um MP4 válido.</span>
+            <span>Não foi possível reproduzir este arquivo de vídeo.</span>
           </div>
         ) : (
           <video
@@ -44,6 +52,10 @@ export function NoiseVideoPreview({
             src={videoUrl}
             ref={videoRef}
             muted
+            autoPlay={autoPlay}
+            loop={loop}
+            preload={preload}
+            controls={controls}
             playsInline
             aria-label={label}
             onError={() => setUnavailable(true)}

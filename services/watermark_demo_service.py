@@ -2,10 +2,18 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
+import os
+import re
+import shutil
+import tempfile
 import time
 import uuid
+from pathlib import Path
+
 
 from services.forensic_investigation_service import ForensicInvestigationService
+from services.huggingface_video import HuggingFaceVideoCatalog, download_video_to_path
 from services.watermark_service import WatermarkService
 from tools.watermark_perceptual_experiments import _quality, _read_frames
 from utils.image_watermark import visual_marker
@@ -15,6 +23,8 @@ from utils.video import (
     encode_payload,
     generate_visual_variants,
     generate_forensic_variants,
+    generate_forensic_variants_from_path,
+    GENERATED_ROOT,
     get_video_asset,
     get_video_asset_bytes,
     list_video_examples,
@@ -24,12 +34,37 @@ from utils.video_watermark import assess_video_robustness, probe_video_limits
 from watermark.claims import claim_metadata, verify_claim_token
 
 
+logger = logging.getLogger(__name__)
+
+
 class WatermarkDemoService:
     """Standalone forensic watermark demonstration independent of simulation state."""
 
-    def __init__(self, watermark_service: WatermarkService, investigator: ForensicInvestigationService | None = None) -> None:
+    def __init__(
+        self,
+        watermark_service: WatermarkService,
+        investigator: ForensicInvestigationService | None = None,
+        video_catalog: HuggingFaceVideoCatalog | None = None,
+    ) -> None:
         self._watermark_service = watermark_service
         self._investigator = investigator or ForensicInvestigationService(watermark_service)
+        self._video_catalog = video_catalog or HuggingFaceVideoCatalog()
+
+    @staticmethod
+    def _file_summary(path: Path) -> dict:
+        """Calculate the media digest in chunks to keep memory use bounded."""
+        digest = hashlib.sha256()
+        prefix = bytearray()
+        with path.open("rb") as media:
+            while chunk := media.read(1024 * 1024):
+                if len(prefix) < 48:
+                    prefix.extend(chunk[: 48 - len(prefix)])
+                digest.update(chunk)
+        return {
+            "sha256": digest.hexdigest(),
+            "size_bytes": path.stat().st_size,
+            "prefix_base64": base64.b64encode(prefix).decode("ascii"),
+        }
 
     def run_forensic(self, payload: dict | None = None) -> dict:
         """Run the CDNWM4 issue, embed, ledger resolution and content gate."""
@@ -37,29 +72,79 @@ class WatermarkDemoService:
         algorithm = str(payload.get("algorithm") or "qim3")
         if algorithm not in {"qim2", "qim3"}:
             raise ValueError("algorithm deve ser qim2 ou qim3")
-        videos = list_video_examples()
-        dataset_videos = [item for item in videos if item.get("source") == "kishan51/youtube_clipped_videos"]
         requested_video_id = str(payload.get("video_id") or "")
-        if dataset_videos:
-            video = next((item for item in dataset_videos if item["video_id"] == requested_video_id), dataset_videos[0])
+        remote_match = re.fullmatch(r"hf-row-(\d+)", requested_video_id)
+        remote_row_id = int(remote_match.group(1)) if remote_match else None
+        remote_url = None
+        temporary_source = None
+        if remote_row_id is not None:
+            video_id = f"hf-row-{remote_row_id}"
+            video = {
+                "video_id": video_id,
+                "label": f"Hugging Face · clipe {remote_row_id + 1}",
+                "source": "kishan51/youtube_clipped_videos",
+            }
+            remote_url = self._video_catalog.resolve_video_url(remote_row_id)
+            temporary_source = tempfile.TemporaryDirectory(prefix="cdn-hf-watermark-")
+            source = Path(temporary_source.name) / "source.mp4"
+            try:
+                downloaded_bytes = download_video_to_path(remote_url, source)
+                logger.info(
+                    "Downloaded Hugging Face row %s to temporary media: bytes=%s path=%s",
+                    remote_row_id, downloaded_bytes, source,
+                )
+            except Exception:
+                logger.exception("Failed downloading Hugging Face row %s", remote_row_id)
+                temporary_source.cleanup()
+                raise
         else:
-            video = next((item for item in videos if item["video_id"] == (requested_video_id or "bigbuckbunny")), None)
-        if video is None:
-            raise ValueError("video_id local invalido")
-        video_id = video["video_id"]
-        source, _ = get_video_asset(video_id)
-        limits = probe_video_limits(source)
-        if limits["duration_seconds"] < 3:
-            raise ValueError("o Studio forense requer um clipe de pelo menos 3 s")
-        if limits["width"] > 1920 or limits["height"] > 1080 or limits["fps"] > 60:
-            raise ValueError("o clipe excede o limite do Studio (1080p, 60 fps)")
-        algorithm_id = "dct-qim-v3" if algorithm == "qim3" else "dct-qim-v2"
-        token, claim = self._watermark_service.issue_forensic_claim(
-            client_id=str(payload.get("client_id") or "studio-viewer")[:80],
-            server_id="studio-origin", content_id=video_id,
-            session_id=uuid.uuid4().hex, segment_range="0-4s", algorithm_id=algorithm_id,
-        )
-        generated_id = generate_forensic_variants(video_id, token, self._watermark_service.secret_key, algorithm)
+            videos = list_video_examples()
+            dataset_videos = [item for item in videos if item.get("source") == "kishan51/youtube_clipped_videos"]
+            if dataset_videos:
+                video = next((item for item in dataset_videos if item["video_id"] == requested_video_id), dataset_videos[0])
+            else:
+                video = next((item for item in videos if item["video_id"] == (requested_video_id or "bigbuckbunny")), None)
+            if video is None:
+                raise ValueError("video_id local invalido")
+            video_id = video["video_id"]
+            source, _ = get_video_asset(video_id)
+        try:
+            limits = probe_video_limits(source)
+            if limits["duration_seconds"] < 3:
+                raise ValueError("o Studio forense requer um clipe de pelo menos 3 s")
+            if limits["width"] > 1920 or limits["height"] > 1080 or limits["fps"] > 60:
+                raise ValueError("o clipe excede o limite do Studio (1080p, 60 fps)")
+            algorithm_id = "dct-qim-v3" if algorithm == "qim3" else "dct-qim-v2"
+            token, claim = self._watermark_service.issue_forensic_claim(
+                client_id=str(payload.get("client_id") or "studio-viewer")[:80],
+                server_id="studio-origin", content_id=video_id,
+                session_id=uuid.uuid4().hex, segment_range="0-4s", algorithm_id=algorithm_id,
+            )
+            if remote_url:
+                generated_id = generate_forensic_variants_from_path(
+                    source, f"huggingface-row-{remote_row_id}:{remote_url}",
+                    token, self._watermark_service.secret_key, algorithm,
+                )
+            else:
+                generated_id = generate_forensic_variants(video_id, token, self._watermark_service.secret_key, algorithm)
+        except Exception:
+            logger.exception(
+                "Forensic processing failed: video_id=%s source=%s temporary_source=%s",
+                video_id, remote_url or "local", source,
+            )
+            if temporary_source and os.getenv("CDN_KEEP_FAILED_REMOTE_VIDEO", "0").strip() == "1" and source.is_file():
+                debug_directory = GENERATED_ROOT / "debug"
+                debug_directory.mkdir(parents=True, exist_ok=True)
+                debug_copy = debug_directory / f"hf-row-{remote_row_id}-{uuid.uuid4().hex[:8]}.mp4"
+                try:
+                    shutil.copy2(source, debug_copy)
+                    logger.error("Failed source copy preserved at %s", debug_copy)
+                except OSError:
+                    logger.exception("Could not preserve failed source file %s", source)
+            raise
+        finally:
+            if temporary_source:
+                temporary_source.cleanup()
         marked, _ = get_video_asset(video_id, "watermarked", generated_id)
         control, _ = get_video_asset(video_id, "control", generated_id)
         original, _ = get_video_asset(video_id, "original", generated_id)
@@ -68,9 +153,13 @@ class WatermarkDemoService:
         verified_claim = verify_claim_token(token, self._watermark_service.secret_key, allow_expired=True)
         token_version, token_key_id, encoded_envelope, token_mac = token.split(".", 3)
         envelope = base64.urlsafe_b64decode(encoded_envelope + "=" * (-len(encoded_envelope) % 4))
-        original_bytes = original.read_bytes()
-        marked_bytes = marked.read_bytes()
-        investigation = self._investigator.investigate_video(marked, source="studio-local-demonstration", algorithm=algorithm)
+        original_summary = self._file_summary(original)
+        marked_summary = self._file_summary(marked)
+        investigation = self._investigator.investigate_video(
+            marked,
+            source="huggingface-dataset" if remote_row_id is not None else "studio-local-demonstration",
+            algorithm=algorithm,
+        )
         detection = investigation.get("evidence", {})
         quality = _quality(_read_frames(control, max_frames=8), _read_frames(marked, max_frames=8))
         quality["ssim_windowed"] = quality.pop("ssim")
@@ -121,16 +210,8 @@ class WatermarkDemoService:
                 "claim_after_decryption": verified_claim.to_dict(),
             },
             "media_payloads": {
-                "original": {
-                    "sha256": hashlib.sha256(original_bytes).hexdigest(),
-                    "size_bytes": len(original_bytes),
-                    "prefix_base64": base64.b64encode(original_bytes[:48]).decode("ascii"),
-                },
-                "watermarked": {
-                    "sha256": hashlib.sha256(marked_bytes).hexdigest(),
-                    "size_bytes": len(marked_bytes),
-                    "prefix_base64": base64.b64encode(marked_bytes[:48]).decode("ascii"),
-                },
+                "original": original_summary,
+                "watermarked": marked_summary,
                 "note": "Os prefixes representam apenas o cabeçalho MP4. O ruído é inserido nos coeficientes DCT dos frames, não como texto anexado ao arquivo.",
             },
             "video_alignment": {"aligned": aligned, "probes": probes,

@@ -423,6 +423,21 @@ export interface ForensicInvestigation {
   blacklist_changed: boolean;
 }
 
+export interface HuggingFaceVideo {
+  id: number;
+  video_url: string;
+}
+
+export interface HuggingFaceVideoPage {
+  dataset: string;
+  config: string;
+  split: string;
+  offset: number;
+  length: number;
+  total: number | null;
+  videos: HuggingFaceVideo[];
+}
+
 export interface WatermarkDemo {
   demo: boolean;
   content_type: string;

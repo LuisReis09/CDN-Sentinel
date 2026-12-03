@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from flask import Response, g, request, send_file, stream_with_context
+from flask import Response, current_app, g, request, send_file, stream_with_context
 from flask_restx import Namespace, Resource, fields
 from PIL import Image, UnidentifiedImageError
 
@@ -534,13 +534,15 @@ def register_api_routes(api, controller: ApiController) -> None:
             try:
                 return controller.watermark_forensic_demo(request.get_json(silent=True) or {})
             except (TypeError, ValueError) as exc:
+                current_app.logger.exception("Forensic Studio rejected the request")
                 return {"error": str(exc)}, 400
             except (FileNotFoundError, OSError, RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                current_app.logger.exception("Forensic Studio processing failed")
                 return {"error": str(exc)}, 503
 
     @security.route("/watermark/demo/video")
     class WatermarkDemoVideoResource(Resource):
-        @security.doc(description="Entrega o vídeo real Big Buck Bunny usado pelo laboratório independente.")
+        @security.doc(description="Entrega vídeos originais e variantes CDNWM4 geradas para o laboratório forense.")
         def get(self):
             """Stream a valid local MP4 with HTML5 range support."""
             try:
@@ -550,11 +552,30 @@ def register_api_routes(api, controller: ApiController) -> None:
                     return {"error": "variante desconhecida"}, 400
                 path, content_type = get_video_asset(video_id, variant, request.args.get("generated_id"))
                 response = send_file(path, mimetype=content_type, conditional=True, etag=True, download_name=path.name)
-                response.headers["X-CDN-Content-Source"] = "versioned-local-demo" if video_id.startswith("cdn_sentinel_demo") else "scikit-video-local-opt-in"
+                if video_id.startswith("cdn_sentinel_demo"):
+                    response.headers["X-CDN-Content-Source"] = "versioned-local-demo"
+                elif video_id.startswith("hf-row-"):
+                    response.headers["X-CDN-Content-Source"] = "huggingface-dataset"
+                else:
+                    response.headers["X-CDN-Content-Source"] = "scikit-video-local-opt-in"
                 response.headers["X-CDN-Visual-Transform"] = variant
                 return response
             except (FileNotFoundError, ValueError) as exc:
-                return {"error": str(exc), "hint": "use o MP4 local versionado ou habilite explicitamente um dataset instalado"}, 503
+                return {"error": str(exc), "hint": "execute novamente o ensaio para gerar as variantes ou escolha um clipe compatível"}, 503
+
+    @security.route("/media/videos")
+    class HuggingFaceVideoCatalogResource(Resource):
+        @security.doc(description="Lista uma página de vídeos do dataset Hugging Face para pré-visualização remota.")
+        def get(self):
+            """Return video metadata and URLs without proxying the video bytes."""
+            try:
+                offset = int(request.args.get("offset", "0"))
+                length = int(request.args.get("length", "10"))
+                return controller.list_huggingface_videos(offset, length)
+            except ValueError as exc:
+                return {"error": str(exc)}, 400
+            except RuntimeError as exc:
+                return {"error": str(exc)}, 503
 
     @monitor.route("/scan")
     class MonitorScanResource(Resource):

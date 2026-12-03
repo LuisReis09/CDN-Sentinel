@@ -248,6 +248,18 @@ def generate_visual_variants(video_id: str, token: str, secret_key: str | None =
 
 
 def generate_forensic_variants(video_id: str, token: str, secret_key: str, algorithm: str) -> str:
+    """Resolve a local asset then create synchronized CDNWM4 diagnostic assets."""
+    source, _ = get_video_asset(video_id, "original")
+    return generate_forensic_variants_from_path(source, video_id, token, secret_key, algorithm)
+
+
+def generate_forensic_variants_from_path(
+    source: Path,
+    source_identity: str,
+    token: str,
+    secret_key: str,
+    algorithm: str,
+) -> str:
     """Create synchronized diagnostic assets from a real CDNWM4 embedding.
 
     The residual is captured before H.264 inside embed_video. The difference
@@ -256,11 +268,11 @@ def generate_forensic_variants(video_id: str, token: str, secret_key: str, algor
     """
     if algorithm not in {"qim2", "qim3"}:
         raise ValueError("algoritmo QIM desconhecido")
-    source, _ = get_video_asset(video_id, "original")
+    source = Path(source).resolve()
     if probe_video_limits(source)["duration_seconds"] < 3:
         raise ValueError("o Studio forense requer ao menos 3 s para conferir o conteudo")
     generated_id = hashlib.sha256(
-        f"CDNWM4-studio-v2:{algorithm}:{source.resolve()}:{source.stat().st_mtime_ns}:{token}".encode()
+        f"CDNWM4-studio-v2:{algorithm}:{source_identity}:{source.stat().st_size}:{source.stat().st_mtime_ns}:{token}".encode()
     ).hexdigest()[:16]
     variants = ("original", "control", "watermarked", "residual", "difference", "detection_map")
     if all((GENERATED_ROOT / f"{generated_id}-{variant}.{'png' if variant == 'detection_map' else 'mp4'}").is_file() for variant in variants):

@@ -15,6 +15,7 @@ from repositories.in_memory import SimulationRepository
 from routes.api import register_api_routes
 from services.blacklist_service import BlacklistService
 from services.cdn_http_client import CDNHttpClient
+from services.huggingface_video import HuggingFaceVideoCatalog
 from services.leak_service import LeakService
 from services.monitor_service import MonitorService
 from services.stream_service import StreamService
@@ -109,7 +110,7 @@ def create_app() -> Flask:
                 return jsonify({"error": "invalid CSRF token"}), 403
             path = request.path
             role = identity["role"]
-            investigator_access = path.startswith("/api/security/watermark/verify") or path.startswith("/api/security/watermark/detect") or path == "/api/monitor/investigations" or path == "/api/monitor/leaks"
+            investigator_access = path.startswith("/api/security/watermark/verify") or path.startswith("/api/security/watermark/detect") or path == "/api/security/media/videos" or path == "/api/monitor/investigations" or path == "/api/monitor/leaks"
             reviewer_access = path.startswith("/api/monitor/investigations/") and path.endswith("/review")
             if role != "operator" and not ((role == "investigator" and investigator_access) or (role == "reviewer" and reviewer_access) or path.startswith("/api/auth/")):
                 return jsonify({"error": "role is not authorized"}), 403
@@ -148,10 +149,11 @@ def create_app() -> Flask:
     forensic_investigation_service = ForensicInvestigationService(watermark_service)
     hls_ab_service = HLSABService(watermark_service)
     leak_service = LeakService(repository, stream_service)
-    watermark_demo_service = WatermarkDemoService(watermark_service, forensic_investigation_service)
+    video_catalog = HuggingFaceVideoCatalog()
+    watermark_demo_service = WatermarkDemoService(watermark_service, forensic_investigation_service, video_catalog)
     management_engine = ManagementEngine(repository, simulation_controller)
     client_activity_service.set_on_tick(management_engine.tick)
-    controller = ApiController(repository, simulation_controller, stream_service, monitor_service, leak_service, watermark_service, watermark_demo_service, client_activity_service, forensic_investigation_service, hls_ab_service, management_engine)
+    controller = ApiController(repository, simulation_controller, stream_service, monitor_service, leak_service, watermark_service, watermark_demo_service, client_activity_service, forensic_investigation_service, hls_ab_service, management_engine, video_catalog)
     controller.viewer_sessions = viewer_sessions
     controller.viewer_auth_required = viewer_auth_required
     register_api_routes(api, controller)

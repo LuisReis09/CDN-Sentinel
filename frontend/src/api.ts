@@ -4,6 +4,7 @@ import type {
   ManagementState,
   SimulationHistory,
   SimulationStatus,
+  HuggingFaceVideoPage,
   VideoChunk,
   WatermarkDemo,
   WatermarkDetection,
@@ -174,6 +175,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  huggingFaceVideos: (offset = 0, length = 10) =>
+    request<HuggingFaceVideoPage>(
+      `/security/media/videos?offset=${offset}&length=${length}`,
+    ),
   watermarkVideoUrl: (
     videoId = "cdn_sentinel_demo",
     variant: "original" | "watermarked" | "difference" = "original",
