@@ -103,7 +103,7 @@ flowchart LR
 | Persistência | `repositories/in_memory.py`, `services/supabase_store.py` | Estado vivo com cópia defensiva, checkpoints periódicos e histórico. |
 | Autenticação | `services/operator_auth_service.py`, `services/viewer_session_service.py` | Contas de operador (modo seguro) e sessões de espectador. |
 | Gestão | `management/` | Ações, cenários e motor econômico da gamificação. |
-| Console | `frontend/src` | Páginas: Central de operações (orquestração ou gestão), Histórico, Laboratório de watermark e Investigação forense. |
+| Console | `frontend/src` | Páginas: Central de operações (orquestração ou gestão), Histórico e Laboratório de watermark. A investigação de cópias externas é feita pela API (`POST /api/monitor/investigations`). |
 
 ## Topologia simulada
 

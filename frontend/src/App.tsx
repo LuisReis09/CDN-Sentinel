@@ -5,7 +5,6 @@ import {
   LayoutDashboard,
   Menu,
   Radio,
-  ShieldAlert,
   Wifi,
   X,
 } from "lucide-react";
@@ -16,7 +15,6 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ManagementPage } from "./pages/ManagementPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { WatermarkPage } from "./pages/WatermarkPage";
-import { SecurityPage } from "./pages/SecurityPage";
 import { useDashboardData } from "./hooks/useDashboardData";
 
 export function App() {
@@ -79,7 +77,6 @@ export function App() {
             icon={Fingerprint}
             label="Laboratório de watermark"
           />
-          <NavItem to="/seguranca" icon={ShieldAlert} label="Investigação forense" />
         </div>
         <div className="sidebar-section">
           <p className="eyebrow">SIGNALS</p>
@@ -181,10 +178,6 @@ export function App() {
             element={
               <WatermarkPage overview={data.overview} onError={setNotice} />
             }
-          />
-          <Route
-            path="/seguranca"
-            element={<SecurityPage overview={data.overview} onRefresh={onRefresh} onError={setNotice} />}
           />
           <Route path="/administracao" element={<Navigate to="/" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />

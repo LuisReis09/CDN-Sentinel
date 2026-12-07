@@ -1,0 +1,232 @@
+{
+  "generated_at": "2026-12-07T02:43:29+00:00",
+  "endpoint": "GET /api/clients/<id>/stream?chunk=0",
+  "parameters": {
+    "servers": 4,
+    "http_nodes": 4,
+    "clients": 40,
+    "honest_clients": 40,
+    "node_tier": "basic",
+    "levels": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32,
+      64
+    ],
+    "duration_per_level_s": 30.0,
+    "warmup_requests": 4,
+    "seed": 2026
+  },
+  "environment": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.10",
+    "cpu_count": 12,
+    "same_host": true,
+    "storage": {
+      "backend": "supabase",
+      "durable": false,
+      "reason": "Supabase is not configured"
+    }
+  },
+  "levels": [
+    {
+      "concurrency": 1,
+      "duration_s": 31.03,
+      "requests": 23,
+      "successes": 23,
+      "success_rate_pct": 100.0,
+      "throughput_rps": 0.74,
+      "latency_ms": {
+        "min": 1140.0,
+        "p50": 1281.0,
+        "p95": 1875.0,
+        "p99": 1891.0,
+        "max": 1891.0,
+        "mean": 1349.2
+      },
+      "status_codes": {
+        "200": 23
+      },
+      "deliveries_per_node": {
+        "cdn-01": 9,
+        "cdn-02": 2,
+        "cdn-03": 6,
+        "cdn-04": 6
+      },
+      "deliveries_after_failover": 0,
+      "node_rejections_429_absorbed": 0,
+      "mean_node_queue_wait_ms": 0.0
+    },
+    {
+      "concurrency": 2,
+      "duration_s": 30.44,
+      "requests": 42,
+      "successes": 42,
+      "success_rate_pct": 100.0,
+      "throughput_rps": 1.38,
+      "latency_ms": {
+        "min": 1235.0,
+        "p50": 1390.0,
+        "p95": 1937.0,
+        "p99": 2015.0,
+        "max": 2015.0,
+        "mean": 1439.0
+      },
+      "status_codes": {
+        "200": 42
+      },
+      "deliveries_per_node": {
+        "cdn-01": 14,
+        "cdn-02": 7,
+        "cdn-03": 8,
+        "cdn-04": 13
+      },
+      "deliveries_after_failover": 0,
+      "node_rejections_429_absorbed": 0,
+      "mean_node_queue_wait_ms": 15.2
+    },
+    {
+      "concurrency": 4,
+      "duration_s": 31.03,
+      "requests": 76,
+      "successes": 76,
+      "success_rate_pct": 100.0,
+      "throughput_rps": 2.45,
+      "latency_ms": {
+        "min": 1328.0,
+        "p50": 1593.0,
+        "p95": 1875.0,
+        "p99": 1907.0,
+        "max": 2016.0,
+        "mean": 1604.0
+      },
+      "status_codes": {
+        "200": 76
+      },
+      "deliveries_per_node": {
+        "cdn-01": 24,
+        "cdn-02": 15,
+        "cdn-03": 11,
+        "cdn-04": 26
+      },
+      "deliveries_after_failover": 0,
+      "node_rejections_429_absorbed": 0,
+      "mean_node_queue_wait_ms": 52.6
+    },
+    {
+      "concurrency": 8,
+      "duration_s": 31.75,
+      "requests": 116,
+      "successes": 116,
+      "success_rate_pct": 100.0,
+      "throughput_rps": 3.65,
+      "latency_ms": {
+        "min": 1703.0,
+        "p50": 2125.0,
+        "p95": 2609.0,
+        "p99": 3000.0,
+        "max": 3062.0,
+        "mean": 2158.1
+      },
+      "status_codes": {
+        "200": 116
+      },
+      "deliveries_per_node": {
+        "cdn-01": 38,
+        "cdn-02": 26,
+        "cdn-03": 16,
+        "cdn-04": 36
+      },
+      "deliveries_after_failover": 0,
+      "node_rejections_429_absorbed": 0,
+      "mean_node_queue_wait_ms": 64.8
+    },
+    {
+      "concurrency": 16,
+      "duration_s": 32.28,
+      "requests": 122,
+      "successes": 122,
+      "success_rate_pct": 100.0,
+      "throughput_rps": 3.78,
+      "latency_ms": {
+        "min": 2547.0,
+        "p50": 3922.0,
+        "p95": 5563.0,
+        "p99": 5875.0,
+        "max": 5922.0,
+        "mean": 4091.4
+      },
+      "status_codes": {
+        "200": 122
+      },
+      "deliveries_per_node": {
+        "cdn-01": 30,
+        "cdn-02": 30,
+        "cdn-03": 22,
+        "cdn-04": 40
+      },
+      "deliveries_after_failover": 0,
+      "node_rejections_429_absorbed": 0,
+      "mean_node_queue_wait_ms": 76.7
+    },
+    {
+      "concurrency": 32,
+      "duration_s": 34.59,
+      "requests": 130,
+      "successes": 130,
+      "success_rate_pct": 100.0,
+      "throughput_rps": 3.76,
+      "latency_ms": {
+        "min": 2344.0,
+        "p50": 7594.0,
+        "p95": 13579.0,
+        "p99": 16578.0,
+        "max": 16750.0,
+        "mean": 8071.0
+      },
+      "status_codes": {
+        "200": 130
+      },
+      "deliveries_per_node": {
+        "cdn-01": 49,
+        "cdn-02": 33,
+        "cdn-03": 14,
+        "cdn-04": 34
+      },
+      "deliveries_after_failover": 0,
+      "node_rejections_429_absorbed": 0,
+      "mean_node_queue_wait_ms": 154.5
+    },
+    {
+      "concurrency": 64,
+      "duration_s": 41.47,
+      "requests": 151,
+      "successes": 151,
+      "success_rate_pct": 100.0,
+      "throughput_rps": 3.64,
+      "latency_ms": {
+        "min": 4078.0,
+        "p50": 15906.0,
+        "p95": 23250.0,
+        "p99": 27671.0,
+        "max": 28219.0,
+        "mean": 15925.1
+      },
+      "status_codes": {
+        "200": 151
+      },
+      "deliveries_per_node": {
+        "cdn-01": 39,
+        "cdn-02": 43,
+        "cdn-03": 28,
+        "cdn-04": 41
+      },
+      "deliveries_after_failover": 0,
+      "node_rejections_429_absorbed": 0,
+      "mean_node_queue_wait_ms": 438.1
+    }
+  ]
+}

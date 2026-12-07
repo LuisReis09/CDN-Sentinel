@@ -1,0 +1,84 @@
+{
+  "generated_at": "2026-12-07T02:45:22+00:00",
+  "endpoint": "GET /api/clients/<id>/stream?chunk=0",
+  "parameters": {
+    "servers": 2,
+    "http_nodes": 2,
+    "clients": 40,
+    "honest_clients": 40,
+    "node_tier": "basic",
+    "levels": [
+      64,
+      128
+    ],
+    "duration_per_level_s": 30.0,
+    "warmup_requests": 4,
+    "seed": 2026
+  },
+  "environment": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.10",
+    "cpu_count": 12,
+    "same_host": true,
+    "storage": {
+      "backend": "supabase",
+      "durable": false,
+      "reason": "Supabase is not configured"
+    }
+  },
+  "levels": [
+    {
+      "concurrency": 64,
+      "duration_s": 39.52,
+      "requests": 139,
+      "successes": 139,
+      "success_rate_pct": 100.0,
+      "throughput_rps": 3.52,
+      "latency_ms": {
+        "min": 2547.0,
+        "p50": 16203.0,
+        "p95": 26437.0,
+        "p99": 27297.0,
+        "max": 27672.0,
+        "mean": 16343.8
+      },
+      "status_codes": {
+        "200": 139
+      },
+      "deliveries_per_node": {
+        "cdn-01": 65,
+        "cdn-02": 74
+      },
+      "deliveries_after_failover": 16,
+      "node_rejections_429_absorbed": 16,
+      "mean_node_queue_wait_ms": 1266.8
+    },
+    {
+      "concurrency": 128,
+      "duration_s": 48.03,
+      "requests": 983,
+      "successes": 167,
+      "success_rate_pct": 16.99,
+      "throughput_rps": 3.48,
+      "latency_ms": {
+        "min": 6078.0,
+        "p50": 22578.0,
+        "p95": 28422.0,
+        "p99": 28688.0,
+        "max": 28781.0,
+        "mean": 21239.6
+      },
+      "status_codes": {
+        "200": 167,
+        "503": 816
+      },
+      "deliveries_per_node": {
+        "cdn-01": 81,
+        "cdn-02": 86
+      },
+      "deliveries_after_failover": 34,
+      "node_rejections_429_absorbed": 34,
+      "mean_node_queue_wait_ms": 1695.3
+    }
+  ]
+}

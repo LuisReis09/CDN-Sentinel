@@ -157,9 +157,10 @@ Em WSL/Linux: `make install` e `make dev`.
 1. Em **Central de operações**, defina servidores, clientes e probabilidade de malícia e inicialize.
 2. Observe o mapa: clientes em quarentena ficam cinza; bloqueados, vermelhos.
 3. Use **Desligar** em um nó para ver o failover.
-4. Em **Investigação forense**, envie uma cópia de vídeo para identificar a sessão de origem.
-5. Em **Laboratório de watermark**, acompanhe as etapas do claim à extração.
-6. Troque para **Gamificação** para jogar um cenário.
+4. Em **Laboratório de watermark**, acompanhe as etapas do claim à extração.
+5. Troque para **Gamificação** para jogar um cenário.
+
+Para investigar uma cópia externa, envie o arquivo à API: `curl -F "file=@copia.mp4" http://127.0.0.1:5000/api/monitor/investigations`. A resposta traz a decisão, o estado da marca e, se houver prova, o cliente e o nó emissor.
 
 Configuração, variáveis de ambiente, modos de autenticação e Supabase: [docs/07-orquestracao-e-operacao.md](docs/07-orquestracao-e-operacao.md).
 
@@ -167,6 +168,7 @@ Configuração, variáveis de ambiente, modos de autenticação e Supabase: [doc
 
 ```bash
 python -m unittest discover -s tests -v    # 122 testes
+python tools/load_test.py                  # teste de carga (~4 min)
 cd frontend && npm run build
 make docker-test                           # suíte dentro da imagem backend
 ```
@@ -179,7 +181,9 @@ Resultados registrados (06/12/2026):
 - Falsos positivos: 0/128 em dois conjuntos de vídeos sem marca.
 - Escala maior (12 nós, 80 clientes): 13/13 maliciosos bloqueados, os 12 nós com o mesmo digest; um timeout de propagação foi absorvido pela fila de nova tentativa.
 
-Cobertura por tipo: integração e ponta a ponta (nós HTTP reais, ledger, upload); resiliência (failover, queda de nó, retry do gossip); carga apenas parcial, porque não há teste de carga dedicado ([docs/13](docs/13-padroes-e-conformidade.md#3-checklist-de-entrega-final-projeto-03)).
+- Carga (`python tools/load_test.py`, 4 nós, concorrência 1 a 64): vazão de 0,74 req/s (p50 1,3 s) com 1 conexão até estabilizar em ~3,7 req/s a partir de 8; acima disso só cresce a latência (p95 de 23 s com 64). O gargalo é marcar o vídeo de cada sessão, com todos os nós na mesma máquina. Com 2 nós e 64–128 conexões, nós saturados recusaram com `429`, o roteador fez failover e o excesso recebeu `503` rápido, sem queda da vazão.
+
+Cobertura por tipo: integração e ponta a ponta (nós HTTP reais, ledger, upload); resiliência (failover, queda de nó, retry do gossip); carga (vazão, latência e saturação, em um único host).
 
 Detalhes, metodologia e validações não realizadas: [docs/09-testes-e-resultados.md](docs/09-testes-e-resultados.md).
 

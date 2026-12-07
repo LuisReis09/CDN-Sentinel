@@ -133,7 +133,8 @@ A migração cria seis tabelas com RLS e permissões apenas para `service_role`.
 | Central de operações — Gamificação | `/` (modo Gamificação) | Cenários, ações, indicadores econômicos e alertas. |
 | Histórico de simulações | `/dashboard` | Execuções arquivadas e séries temporais. |
 | Laboratório de watermark | `/watermark` | Ensaio passo a passo: claim, envelope, inserção, entrega, ataques, extração e claim recuperado. |
-| Investigação forense | `/seguranca` | Blacklist, monitores, upload de vídeo suspeito, revisão e convergência da blacklist por nó. |
+
+A investigação de cópias externas não tem página no console: o arquivo é enviado a `POST /api/monitor/investigations` e a revisão humana a `POST /api/monitor/investigations/{id}/review`.
 
 Cores do mapa: nós saudáveis em verde; clientes em quarentena em cinza; blacklist permanente em vermelho.
 

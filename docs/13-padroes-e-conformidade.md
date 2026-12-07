@@ -14,7 +14,7 @@ A especificação pede pelo menos 3 padrões. Situação de cada um: **aplicado*
 | Escalabilidade | Messaging fan-out | Gossip: cada nó repassa alertas aos vizinhos, até 4 em paralelo | Aplicado |
 | Desempenho | Caching | Cache por nó com hits e misses (`node_app.py`); a ação "Cache e prefetch" da gamificação altera a política | Aplicado |
 | Desempenho | Rate Limit / Throttling | Limite de taxa em operações caras de processamento (`app.py`, resposta `429`) | Aplicado |
-| Desempenho | Load Shedding | Nó saturado recusa com `429`, e o `StreamService` tenta o próximo candidato | Aplicado |
+| Desempenho | Load Shedding | Nó saturado recusa com `429`, e o `StreamService` tenta o próximo candidato | Aplicado (observado no teste de carga, [09 § 3.7](09-testes-e-resultados.md#37-teste-de-carga-do-caminho-de-entrega)) |
 | Desempenho | SYNC vs ASYNC / eventos | Entrega síncrona por HTTP; investigação forense e gossip assíncronos; eventos ao console por SSE | Aplicado |
 | Confiabilidade | Retry Pattern | Fila de nova tentativa do gossip (a cada 1 s); análise forense com até 4 tentativas e espera exponencial | Aplicado (sem DLQ: depois de 4 tentativas a quarentena é liberada) |
 | Confiabilidade | Orchestration Pattern | `SimulationController` coordena o ciclo de vida dos nós, pares, chaves e workers | Aplicado |
@@ -52,7 +52,7 @@ A especificação pede pelo menos 3 padrões. Situação de cada um: **aplicado*
 | CI básico | Atendido no repositório; não executado no GitHub para esta versão | `.github/workflows/ci.yml` |
 | Plano e resultados de testes: integração | Atendido | [09 § 1–3](09-testes-e-resultados.md) |
 | Plano e resultados de testes: resiliência | Atendido: failover com nó desligado, cenário de queda de nó, retry do gossip absorvendo timeout | [09 § 3](09-testes-e-resultados.md) |
-| Plano e resultados de testes: carga | **Parcial**: execução em escala (12 nós, 80 clientes) e tempos medidos, mas sem teste de carga dedicado (vazão e latência sob requisições concorrentes crescentes) | [09 § 3.2](09-testes-e-resultados.md) |
+| Plano e resultados de testes: carga | Atendido: `tools/load_test.py`, concorrência de 1 a 128 sobre nós reais; vazão satura em ~3,7 req/s (marcação por sessão), load shedding com `429` e failover observados; tudo no mesmo host | [09 § 3.7](09-testes-e-resultados.md#37-teste-de-carga-do-caminho-de-entrega) |
 | Divisão de responsabilidades | Atendido | [11](11-responsabilidades.md) |
 | Seção "Ferramentas de IA utilizadas" no README | Atendido (resumo), com detalhe em [12](12-uso-de-ia.md) | [README § 12](../README.md#12-ferramentas-de-ia-utilizadas) |
 | Apresentação de 12 a 15 min | Atendido: roteiro de 13:30, com demonstração ao vivo | [../apresentacao/](../apresentacao/) |
@@ -63,6 +63,6 @@ A especificação pede pelo menos 3 padrões. Situação de cada um: **aplicado*
 ## 4. Desvios em relação à especificação
 
 - **Tamanho da equipe:** a especificação prevê 5 integrantes; a equipe tem 3.
-- **Teste de carga dedicado:** não realizado.
+- **Teste de carga:** realizado em uma única máquina; não há teste com carga distribuída em vários hosts.
 - **Commits por integrante:** o histórico não reflete a divisão declarada de trabalho ([11](11-responsabilidades.md)).
 - **Diferenciais não adotados:** ferramentas externas de observabilidade (Prometheus, Grafana, Jaeger); deployment Blue-Green ou Canary; temas expandidos de segurança como Zero Trust completo, SBOM ou assinatura de imagens. A observabilidade usa métricas e eventos próprios (SSE, digest por nó, cadeia forense).

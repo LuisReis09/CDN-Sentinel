@@ -110,7 +110,7 @@ flowchart TB
 ### Origem dos vazamentos
 
 - **Simulados:** `LeakService` sorteia clientes maliciosos (com semente, probabilidade `malicious_probability`), coloca o cliente em quarentena, pede ao nó uma entrega real marcada com a flag `forensic_capture` (excluída das métricas de SLO), salva o arquivo em `data/runtime/leaks/leak-*.mp4` e registra o vazamento com `media_sha256`, nó de origem, conteúdo, `watermark_id` e algoritmo. As plataformas de destino são nomes fictícios (`MirrorFlix`, `StreamBox`, `Torrent Index`).
-- **Externos:** o operador envia um arquivo em `POST /api/monitor/investigations` (página "Investigação forense" do console). O arquivo é analisado pelos bytes; nenhum cliente esperado é informado.
+- **Externos:** o operador envia um arquivo em `POST /api/monitor/investigations` (multipart, campo `file`). O arquivo é analisado pelos bytes; nenhum cliente esperado é informado.
 
 ### Recuperação
 
@@ -152,7 +152,7 @@ Uploads externos passam também por **correspondência de conteúdo** (`watermar
 
 ## Exemplo observado
 
-Execução local de 06/12/2026, 12 nós e 80 clientes, semente 2026: uma cópia capturada pela simulação foi reencodada em H.264 CRF 24 sem áudio e sem metadados, e enviada pela página "Investigação forense". Resultado em cerca de 3,7 s: `PENDING_REVIEW`, estado `VALID`, associação `AUTHENTICATED_SESSION`, correspondência de conteúdo `MATCH`, claim apontando `client-0027` e o nó emissor `cdn-04`. A revisão `ACCEPT` foi registrada sem alterar a blacklist; esse cliente já havia sido bloqueado pelo pipeline automático.
+Execução local de 06/12/2026, 12 nós e 80 clientes, semente 2026: uma cópia capturada pela simulação foi reencodada em H.264 CRF 24 sem áudio e sem metadados, e enviada a `POST /api/monitor/investigations`. Resultado em cerca de 3,7 s: `PENDING_REVIEW`, estado `VALID`, associação `AUTHENTICATED_SESSION`, correspondência de conteúdo `MATCH`, claim apontando `client-0027` e o nó emissor `cdn-04`. A revisão `ACCEPT` foi registrada sem alterar a blacklist; esse cliente já havia sido bloqueado pelo pipeline automático.
 
 ![Investigação de upload](imagens/investigacao-upload.png)
 

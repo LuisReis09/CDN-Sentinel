@@ -24,7 +24,7 @@ A especificação do projeto prevê equipes de 5 pessoas. Esta equipe tem 3 inte
 | Watermark forense (claim, marca, detecção) | `watermark/claims.py` (`CDNWM4`), `watermark/ecc.py`, `watermark/content_match.py`, `utils/qim_watermark.py`, `utils/video_watermark.py`, `services/watermark_service.py`, `services/forensic_investigation_service.py` | Luis | — |
 | Entrega, vazamento e monitoramento | `services/stream_service.py`, `services/leak_service.py`, `services/monitor_service.py`, `utils/geo.py` (ranking de nós) | Luis | — |
 | Orquestração da simulação | `controllers/simulation_controller.py`, `config.py`, `client_app.py`, `services/topology_service.py`, `services/capacity_service.py` | Luis | Josué |
-| Console (frontend) | `frontend/src/` (Dashboard, Laboratório de watermark, Investigação forense, Histórico) | Luis | Lael (página de gestão) |
+| Console (frontend) | `frontend/src/` (Central de operações, Laboratório de watermark, Histórico) | Luis | Lael (página de gestão) |
 | Infraestrutura | `Dockerfile`, `frontend/Dockerfile`, `docker-compose.yml`, `.github/workflows/ci.yml`, `Makefile` | Luis | — |
 | Autenticação de operadores e sessões | `services/operator_auth_service.py`, `services/viewer_session_service.py`, `app.py` | Luis | — |
 | Gamificação | `management/actions.py`, `management/engine.py`, `management/scenarios.py`, `management/domain.py`, `frontend/src/pages/ManagementPage.tsx`, `frontend/src/components/EconomyCharts.tsx` | Lael | Luis (integração com os nós reais) |
@@ -47,7 +47,7 @@ A especificação do projeto prevê equipes de 5 pessoas. Esta equipe tem 3 inte
 - **Watermark:** claim `CDNWM4` cifrado e autenticado, marcador de 48 bits, codificação Hamming SECDED, QIM3 em blocos DCT, detecção cega com decodificação suave e benchmarks de robustez. Ver [04](04-watermark-forense.md).
 - **Simulação:** entrega por nó real, captura de vazamentos, monitores forenses por nó, quarentena com lease e investigação de uploads.
 - **Orquestração:** ciclo de vida dos processos de nó, distribuição de chaves e pares, reconciliação e injeção de falhas.
-- **Frontend:** Central de operações, Laboratório de watermark, Investigação forense e Histórico.
+- **Frontend:** Central de operações, Laboratório de watermark e Histórico.
 - **Infraestrutura:** Dockerfiles, Compose, Nginx, CI no GitHub Actions e testes no contêiner.
 - **Apresentação:** pipelines I e II e demonstração ao vivo (slides 12, 13, 16 e 17).
 

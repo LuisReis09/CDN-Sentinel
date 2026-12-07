@@ -61,8 +61,7 @@ A especificação do projeto exige declarar quais ferramentas de IA foram usadas
   - isolamento do teste E2E em relação ao Supabase real;
   - varredura do dataset com `os.walk`;
   - filtro de eventos de varreduras vazias;
-  - `.dockerignore`;
-  - rota `/seguranca` no menu.
+  - `.dockerignore`.
 - **Documentação:** reestruturação de `docs/` (01 a 13), README e diagramas Mermaid.
 - **Apresentação:** slides (PPTX e PDF), roteiro, roteiro da demonstração e perguntas.
 

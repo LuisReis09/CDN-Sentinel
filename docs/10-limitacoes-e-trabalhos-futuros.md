@@ -11,6 +11,7 @@
 | Sem consenso entre nós; o controller é a autoridade da blacklist. | Consistência eventual; um nó pode ficar temporariamente divergente. | Gossip com nova tentativa e reconciliação; digest por nó exibido no painel. |
 | Processos de nó não são restaurados após reinício do backend. | É preciso iniciar nova simulação; o histórico permanece. | Checkpoint e histórico persistidos. |
 | Nós e clientes acima de 64 e 32 são virtuais. | Métricas de escala não são medições de desempenho. | Separação explícita entre demanda virtual e tráfego HTTP observado. |
+| Cada entrega gera uma mídia marcada nova, de forma síncrona. | No teste de carga, a vazão estabilizou em ~3,7 req/s e a latência passou a crescer com a fila; mais nós na mesma máquina não aumentaram a vazão ([09 § 3.7](09-testes-e-resultados.md#37-teste-de-carga-do-caminho-de-entrega)). | Fila e recusa `429` por nó, failover e `503` rápido quando todos saturam; variantes HLS A/B pré-marcadas existem como alternativa. |
 | Buffer de 500 eventos. | Execuções longas perdem eventos antigos no painel ao vivo. | Histórico arquivado; varreduras vazias não ocupam o buffer. |
 
 ### Segurança
@@ -47,7 +48,7 @@ Situação dos achados do [relatório de testes da interface](desatualizado/rela
 | C1 — reconciliação apagava a blacklist dos nós | Corrigido; teste de regressão. |
 | C2 — "Retomar" congelava o tráfego | Corrigido; teste de regressão. |
 | C3 — cópia do estado inteiro a cada evento | Corrigido (checkpoint só quando necessário, resumo de clientes sem histórico); testes de regressão. |
-| C4 — páginas de segurança e de rede ocultas | Parcial: a página de investigação forense está em `/seguranca`; a página `NetworkLabPage.tsx` continua fora do menu. |
+| C4 — páginas de segurança e de rede ocultas | Não adotado: `SecurityPage.tsx` e `NetworkLabPage.tsx` continuam fora do menu; a investigação de uploads é feita pela API. |
 | A5 — alertas da gestão não exibidos | Corrigido (faixa de alertas). |
 | A6 — objetivo da partida nunca avaliado | Corrigido; teste de regressão. |
 | A8 — prévia de custo divergente | Corrigido (prévia calculada no backend); teste. |

@@ -13,6 +13,7 @@ Todos os números deste documento vêm de execuções registradas (testes automa
 | Regressão | Defeitos do relatório de testes da interface (reconciliação, retomada, cópias de estado, limite de escala, mensagens de upload, metas da gestão, arquivamento econômico) e concorrência na cadeia forense | `test_report_regressions.py`, `test_core.py` |
 | Frontend | Verificação de tipos (`tsc -b`) e build de produção (Vite) | `npm run build` |
 | Contêiner | Suíte Python dentro da imagem backend; stack composto | `docker compose run backend …`, smoke |
+| Carga | Vazão e latência da entrega sob concorrência crescente; saturação, `429` dos nós e failover | `tools/load_test.py` (§ 3.7) |
 
 Os testes que tocam o ledger usam caminho SQLite temporário e desativam o Supabase, para não ler nem gravar no projeto de um desenvolvedor.
 
@@ -64,7 +65,7 @@ Inicialização em 1,73 s; entrega `dct-qim-v3` em 1,75 s, sem token exposto; MP
 
 ### 3.4 Investigação de upload
 
-Cópia capturada, reencodada (H.264 CRF 24, sem áudio e metadados) e enviada pela página "Investigação forense": `PENDING_REVIEW`, `VALID`, `AUTHENTICATED_SESSION`, conteúdo `MATCH`, claim de `client-0027` emitido por `cdn-04`, em ~3,7 s. Revisão `ACCEPT` registrada sem alterar a blacklist.
+Cópia capturada, reencodada (H.264 CRF 24, sem áudio e metadados) e enviada a `POST /api/monitor/investigations`: `PENDING_REVIEW`, `VALID`, `AUTHENTICATED_SESSION`, conteúdo `MATCH`, claim de `client-0027` emitido por `cdn-04`, em ~3,7 s. Revisão `ACCEPT` registrada sem alterar a blacklist.
 
 ### 3.5 Laboratório de watermark (vídeo Big Buck Bunny)
 
@@ -73,6 +74,42 @@ Ensaio completo pela interface em ~57 s: verificação visual `VALID`, ledger `V
 ### 3.6 Gamificação
 
 Cenário `node-outage`, semente 2026: "Objetivo alcançado" no dia 15 (detalhes em [08](08-gamificacao.md#exemplo-observado)).
+
+### 3.7 Teste de carga do caminho de entrega
+
+**Objetivo:** medir vazão e latência da entrega sob requisições concorrentes crescentes e verificar o comportamento na saturação (fila do nó, load shedding com `429` e failover).
+
+**Como reproduzir:** `python tools/load_test.py` (parâmetros com `--help`). O script sobe o control plane em processo próprio, com Supabase desativado e ledger e cache em diretório temporário, inicializa nós HTTP reais sem clientes maliciosos e sem demanda sintética de fundo (`demand_rps_per_client = 0`) e, para cada nível de concorrência, mantém N workers chamando `GET /api/clients/<id>/stream?chunk=0` durante 30 s, com clientes sorteados. Cada requisição percorre o caminho real: roteamento, chamada HTTP autenticada ao nó, claim `CDNWM4`, marca QIM3 no MP4 e registro no ledger. Latências contam só respostas `200`.
+
+**Ambiente:** 06/12/2026, Windows 11, 12 CPUs lógicas, control plane, nós e gerador de carga **na mesma máquina**; nós no perfil `basic` (16 requisições simultâneas e fila de 32 por nó).
+
+**Execução A — 4 nós, 40 clientes** ([benchmarks/load_test_20261206.json](benchmarks/load_test_20261206.json)):
+
+| Concorrência | Requisições | Sucesso | Vazão (req/s) | p50 (ms) | p95 (ms) | p99 (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 23 | 100% | 0,74 | 1.281 | 1.875 | 1.891 |
+| 2 | 42 | 100% | 1,38 | 1.390 | 1.937 | 2.015 |
+| 4 | 76 | 100% | 2,45 | 1.593 | 1.875 | 1.907 |
+| 8 | 116 | 100% | 3,65 | 2.125 | 2.609 | 3.000 |
+| 16 | 122 | 100% | 3,78 | 3.922 | 5.563 | 5.875 |
+| 32 | 130 | 100% | 3,76 | 7.594 | 13.579 | 16.578 |
+| 64 | 151 | 100% | 3,64 | 15.906 | 23.250 | 27.671 |
+
+As entregas se distribuíram entre os 4 nós em todos os níveis (em 64: 39, 43, 28 e 41). Nenhum nó recusou requisição: a capacidade de fila somada (4 × 48) não foi atingida.
+
+**Execução B — 2 nós, 40 clientes, saturação** ([benchmarks/load_test_20261206_saturacao.json](benchmarks/load_test_20261206_saturacao.json)):
+
+| Concorrência | Requisições | Respostas | Vazão (req/s) | p50 (ms) | p95 (ms) | Entregas após recusa `429` de um nó |
+|---:|---:|---|---:|---:|---:|---:|
+| 64 | 139 | 139 × `200` | 3,52 | 16.203 | 26.437 | 16 |
+| 128 | 983 | 167 × `200`, 816 × `503` | 3,48 | 22.578 | 28.422 | 34 |
+
+**Interpretação:**
+
+- **Gargalo:** a vazão sobe até cerca de 8 requisições simultâneas e estabiliza em ~3,5–3,8 req/s. A partir daí, mais concorrência só aumenta a latência (fila). O custo dominante é marcar o vídeo para cada sessão (claim novo, QIM3 e codificação FFmpeg, ~1,3 s por entrega com carga baixa), e todos os nós disputam as mesmas CPUs da máquina. Por isso, adicionar nós na mesma máquina não aumentou a vazão (A e B saturam no mesmo patamar).
+- **Load shedding e failover:** com 2 nós e 64 workers, 16 entregas só foram concluídas porque o primeiro nó escolhido recusou com `429` (fila cheia) e o `StreamService` passou ao próximo candidato. Com 128 workers, as duas filas lotaram: 816 requisições foram recusadas rapidamente com `503` ("todos os nós candidatos falharam") em vez de esperar indefinidamente, e a vazão útil se manteve (3,48 req/s), sem queda do sistema.
+- **SLO:** com o p95 didático padrão de 250 ms, o sistema não atende o SLO em nenhum nível, porque cada entrega gera uma mídia marcada nova. Uma CDN real faria a marcação fora do caminho síncrono (variantes A/B pré-marcadas, como no HLS do projeto) ou em hardware dedicado.
+- **Limites da medição:** gerador de carga na mesma máquina (compete por CPU), um único conteúdo e chunk, rede em loopback, 30 s por nível. Os números valem como comparação entre níveis, não como capacidade de produção.
 
 ## 4. Watermark: robustez, qualidade e falsos positivos
 
@@ -119,3 +156,4 @@ Com 0 ocorrências em 128 amostras, o limite superior aproximado de 95% para a t
 | Modo `secure` pela interface completa | Coberto por testes de API (`test_operator_auth.py`); a tela de login (`AuthGate`) não foi exercitada manualmente nesta rodada. |
 | Robustez em conjunto grande e cego | Fora do escopo desta entrega. |
 | Desempenho com 500 nós / 5.000 clientes | Não medido; acima de 64 nós e 32 clientes o comportamento é modelado. |
+| Carga distribuída em várias máquinas | Não realizada; o teste de carga (§ 3.7) roda com tudo no mesmo host. |
