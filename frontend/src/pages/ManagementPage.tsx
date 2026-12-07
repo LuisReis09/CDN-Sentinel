@@ -1,3 +1,4 @@
+import { EconomyCharts } from "../components/EconomyCharts";
 import {
   Activity,
   ArrowUpRight,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useClientDetail } from "../hooks/useClientDetail";
 import { api } from "../api";
 import { MapView } from "../components/MapView";
 import type {
@@ -51,6 +53,7 @@ export function ManagementPage({
     policy: "least-utilized",
     monthly_price_usd: 25,
   });
+  const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [powerBusy, setPowerBusy] = useState(false);
   const [actionPickingLocation, setActionPickingLocation] = useState(false);
@@ -86,8 +89,9 @@ export function ManagementPage({
     : selectedEntity === null
       ? overview.servers[0]
       : undefined;
+  const clientDetail = useClientDetail(selectedEntity?.kind === "client" ? selectedEntity.id : null, overview.status.updated_at);
   const selectedClientData = selectedEntity?.kind === "client"
-    ? overview.clients.find((client) => client.client_id === selectedEntity.id)
+    ? (() => { const client = overview.clients.find(item => item.client_id === selectedEntity.id); return client && { ...client, watch_history: clientDetail?.watch_history ?? [], feedback_history: clientDetail?.feedback_history ?? [] }; })()
     : undefined;
   const selectedClientHistory = selectedClientData?.watch_history ?? [];
   const latestClientWatch = selectedClientHistory[selectedClientHistory.length - 1];
@@ -130,6 +134,7 @@ export function ManagementPage({
   );
 
   async function startScenario() {
+    if (overview.status.initialized && overview.status.lifecycle !== "ended" && !window.confirm("Arquivar a execução atual e iniciar um novo cenário?")) return;
     setBusy(true);
     try {
       setManagement(await api.startManagementScenario(scenarioId));
@@ -168,9 +173,10 @@ export function ManagementPage({
         String(parameters.server_id ?? ""),
       )
     ) {
-      onError("Selecione um nó CDN existente antes de confirmar a ação.");
+      setActionError("Selecione um nó CDN existente antes de confirmar a ação.");
       return;
     }
+    setActionError(null);
     setBusy(true);
     try {
       const result = await api.applyManagementAction({
@@ -182,7 +188,7 @@ export function ManagementPage({
       setSelectedAction(null);
       await onRefresh();
     } catch (cause) {
-      onError(
+      setActionError(
         cause instanceof Error ? cause.message : "Ação rejeitada pelo backend",
       );
     } finally {
@@ -230,7 +236,7 @@ export function ManagementPage({
     ...(state && state.error_rate_pct > 0.5
       ? ["Ataque rejeições e fila: escala horizontal ou vertical diminui erros que derrubam satisfação."]
       : []),
-    ...(state && state.monthly_price_per_client_usd > 25
+    ...(state && state.monthly_price_per_client_usd > (state.reference_price_usd ?? 25)
       ? ["O preço acima da referência reduz satisfação e aumenta churn; compense-o com SLA melhor ou revise o preço."]
       : []),
     ...(state && state.utilization >= 0.75
@@ -284,17 +290,24 @@ export function ManagementPage({
       </header>
 
       {!showInitialConditions && <>
+      {state?.alerts.map((alert, index) => <p className="panel" role="alert" key={index}>{alert.message}</p>)}
+      <section className="panel">
+        <h2>{state?.result ? (state.result === "won" ? "Objetivo alcançado" : "Partida encerrada: metas não atingidas") : "Progresso da partida"}</h2>
+        <p>Margem: {state?.monthly_margin_pct ?? 0}% / {String(state?.objective?.margin_pct ?? 0)}% · Dia {state?.day ?? 0}/{String(state?.objective?.days ?? 30)} · SLA {state?.sla_compliance_pct ?? 0}% / {String(state?.objective?.sla_pct ?? 99)}% · Satisfação {satisfaction.toFixed(1)}% / {String(state?.objective?.satisfaction ?? 75)}%</p>
+        {!state?.result && <button className="button" onClick={async () => { try { await (overview.status.paused ? api.resume() : api.pause()); await onRefresh(); } catch (error) { onError(String(error)); } }}>{overview.status.paused ? "Retomar" : "Pausar"}</button>}
+        <details><summary>Decisões e eventos</summary>{state?.pending_actions.map(action => <p key={action.action_id}>{actions.find(item => item.action_type === action.action_type)?.label ?? action.action_type}: {action.status} · dia {action.apply_day} · {formatUsd(action.investment_usd)} {action.error}</p>)}{state?.events.slice(-20).reverse().map((event, index) => <p key={index}>Dia {String(event.day)} · {String(event.message ?? event.type).replace(/_/g, " ")}</p>)}</details>
+      </section>
       <section className="management-status-strip">
         <span>
           <strong>Dia simulado {state?.day ?? 0}</strong>
-          <small>1 tick de orquestração = 1 dia · seed {state?.seed ?? "—"}</small>
+          <small>1 dia = {overview.status.configuration.economic_day_seconds ?? 2.5} s simulados · seed {state?.seed ?? "—"}</small>
         </span>
         <span>
-          <strong>{state?.scenario_id ?? "free"}</strong>
+          <strong>{String(scenarios.find(item => item.scenario_id === state?.scenario_id)?.label ?? "Modo livre")}</strong>
           <small>{String(state?.objective?.days ?? 30)} dias de objetivo</small>
         </span>
         <span>
-          <strong>{state?.pending_actions.length ?? 0} pendentes</strong>
+          <strong>{state?.pending_actions.filter(action => action.status === "pending").length ?? 0} pendentes</strong>
           <small>efeitos aplicados pelo backend</small>
         </span>
         <span>
@@ -332,7 +345,7 @@ export function ManagementPage({
           <InitialValue label="Clientes pagantes" value={String(initialClients)} />
           <InitialValue label="Preço mensal" value={formatUsd(initialPrice)} />
           <InitialValue label="Custo fixo mensal" value={formatUsd(state?.fixed_monthly_cost_usd ?? 0)} />
-          <InitialValue label="Nós iniciais" value={String(Object.keys(state?.nodes ?? {}).length)} />
+          <InitialValue label="Nós iniciais" value={String(scenarioPreviewActive ? 3 : Object.keys(state?.nodes ?? {}).length)} />
           <InitialValue label="Moeda" value="USD" />
         </div>
         <p className="management-inline-note">
@@ -341,6 +354,7 @@ export function ManagementPage({
       </section>}
 
       {!showInitialConditions && <>
+      {state && <EconomyCharts history={state.history} />}
       <section className="management-kpis">
         <Kpi
           icon={<Banknote size={16} />}
@@ -373,7 +387,7 @@ export function ManagementPage({
         <Kpi
           icon={<Gauge size={16} />}
           label="Demanda / capacidade"
-          value={`${state?.demand_rps ?? 0} / ${state?.capacity_rps ?? 0} req/s`}
+          value={`${(state?.demand_rps ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} / ${(state?.capacity_rps ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} req/s`}
           detail={`${pressure}% pressão · alvo ${state?.client_population_target ?? 0} clientes`}
           tone={pressure >= 95 ? "red" : pressure >= 75 ? "orange" : "cyan"}
         />
@@ -435,8 +449,8 @@ export function ManagementPage({
               if (selectedAction?.action_type === "horizontal_scale") {
                 setParameters((current) => ({
                   ...current,
-                  latitude,
-                  longitude,
+                  latitude: Number(latitude.toFixed(4)),
+                  longitude: Number(longitude.toFixed(4)),
                 }));
                 if (actionPickingLocation) setActionPickingLocation(false);
               }
@@ -462,7 +476,7 @@ export function ManagementPage({
                   } finally {
                     setPowerBusy(false);
                   }
-                }}><Power size={15} /><span>{selectedNodeData.fault?.offline ? "ON" : "OFF"}</span></button>
+                }}><Power size={15} /><span>{selectedNodeData.fault?.offline ? "Ligar" : "Desligar"}</span></button>
               </div>
               <span>
                 <small>tier</small>
@@ -523,11 +537,15 @@ export function ManagementPage({
               {items.map((action) => (
                 <button
                   className={`action-card ${selectedAction?.action_type === action.action_type ? "action-card-active" : ""}`}
+                  disabled={Boolean(state?.paused || state?.result)}
                   key={action.action_type}
                   onClick={() => {
                     setSelectedAction(action);
+                    setActionError(null);
                     setParameters((current) => ({
                       ...current,
+                      tier: action.action_type === "metadata_upgrade" ? "indexed" : "standard",
+                      server_id: Object.keys(management?.nodes ?? {})[0] ?? "",
                       ...(action.action_type === "horizontal_scale"
                         ? { operation: "add" }
                         : action.action_type === "vertical_scale" ||
@@ -569,6 +587,7 @@ export function ManagementPage({
       {actionPickingLocation && <div className="management-map-pick-banner" role="status">Clique no mapa para posicionar o novo nó. <button type="button" onClick={() => setActionPickingLocation(false)}>Cancelar seleção</button></div>}
       {selectedAction && !actionPickingLocation && <div className="management-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedAction(null); }}>
         <section className="management-dialog" role="dialog" aria-modal="true" aria-label={selectedAction.label}>
+          {actionError && <p role="alert" className="form-error">{actionError}</p>}
           <ActionForm
             action={selectedAction}
             parameters={parameters}
@@ -608,23 +627,23 @@ function ActionForm({
 }) {
   const set = (name: string, value: unknown) =>
     setParameters({ ...parameters, [name]: value });
-  const selectedNode = state?.nodes[String(parameters.server_id)];
-  const previewInvestment =
-    action.action_type === "horizontal_scale" && parameters.operation === "remove"
-      ? 0
-      : action.action_type === "vertical_scale"
-        ? action.investment_by_tier?.[String(parameters.tier)] ?? action.investment_usd
-      : action.action_type === "cache_upgrade"
-        ? action.investment_usd * Number(parameters.level ?? 1)
-        : action.investment_usd;
-  const previewRecurring =
-    action.action_type === "horizontal_scale" && parameters.operation === "remove"
-      ? -(selectedNode?.monthly_cost_usd ?? 0)
-      : action.action_type === "cache_upgrade"
-        ? action.recurring_monthly_usd * Number(parameters.level ?? 1)
-        : action.recurring_monthly_usd;
+  const [preview, setPreview] = useState<{ investment_usd: number; recurring_delta_usd: number } | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setPreview(null);
+    const timer = window.setTimeout(() => {
+      api.previewManagementAction({ action_type: action.action_type, parameters: normalizeActionParameters(parameters) })
+        .then(value => { if (!cancelled) { setPreview(value); setPreviewError(null); } })
+        .catch(error => { if (!cancelled) setPreviewError(error.message); });
+    }, 150);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [action.action_type, parameters]);
+  const previewInvestment = preview?.investment_usd;
+  const previewRecurring = preview?.recurring_delta_usd;
   return (
     <div className="action-form">
+      {previewError && <p role="alert">{previewError}</p>}
       <div className="action-form__heading">
         <div>
           <p className="eyebrow">DECISÃO OPERACIONAL / {action.group}</p>
@@ -794,10 +813,10 @@ function ActionForm({
       <h3 className="action-form__section-title">Impacto previsto</h3>
       <div className="action-form__impact">
         <span>
-          Investimento inicial <b>{formatUsd(previewInvestment)}</b>
+          Investimento inicial <b>{previewInvestment === undefined ? "Calculando…" : formatUsd(previewInvestment)}</b>
         </span>
         <span>
-          Impacto recorrente <b>{formatUsd(previewRecurring)}/mês</b>
+          Impacto recorrente <b>{previewRecurring === undefined ? "Calculando…" : formatUsd(previewRecurring)}/mês</b>
         </span>
         <div className="action-form__outcomes">
           <div><strong>Efeitos</strong><ul>{action.effects.map((effect) => <li key={effect}>{effect}</li>)}</ul></div>
@@ -806,7 +825,7 @@ function ActionForm({
       </div>
       <div className="action-form__footer">
         <button className="button button-secondary" type="button" onClick={onCancel}>Cancelar</button>
-        <button className="button button-primary" type="button" disabled={busy} onClick={onConfirm}>{busy ? "Aplicando…" : "Confirmar decisão"}</button>
+        <button className="button button-primary" type="button" disabled={busy || !preview || Boolean(previewError)} onClick={onConfirm}>{busy ? "Aplicando…" : "Confirmar decisão"}</button>
       </div>
     </div>
   );
@@ -858,7 +877,7 @@ function normalizeActionParameters(parameters: Record<string, unknown>) {
 }
 
 function formatUsd(value: number) {
-  return new Intl.NumberFormat("en-US", {
+  return new Intl.NumberFormat("pt-BR", {
     style: "currency",
     currency: "USD",
     maximumFractionDigits: 2,
@@ -882,7 +901,7 @@ function ClientInspector({
   servingServerId: string | null;
   servingServerCity?: string;
 }) {
-  const history = [...(client.watch_history ?? [])].reverse().slice(0, 6);
+  const history = Array.from(new Map((client.watch_history ?? []).map(item => [JSON.stringify(item), item])).values()).reverse().slice(0, 6);
   const latest = history[0];
   return (
     <div className="node-inspector node-inspector--client">
@@ -890,7 +909,7 @@ function ClientInspector({
         <p className="eyebrow">CLIENT INSPECTOR</p>
         <strong>{client.client_id} · {client.city}</strong>
         <small>
-          participante ativo · {client.likes ?? 0} likes · {client.dislikes ?? 0} dislikes
+          {client.blacklist_permanent ? "cliente bloqueado" : client.active ? "participante ativo" : "cliente saiu"} · {client.likes ?? 0} likes · {client.dislikes ?? 0} dislikes
         </small>
       </div>
       <span>
@@ -920,8 +939,8 @@ function ClientInspector({
       </div>
       <div className="client-inspector__history">
         <small>historico recente de videos</small>
-        {history.length ? history.map((item) => (
-          <div key={`${item.chunk_id}-${item.at}`}>
+        {history.length ? history.map((item, index) => (
+          <div key={`${item.chunk_id}-${item.at}-${index}`}>
             <span>{item.video_id} · chunk {item.chunk_number} · {item.liked === true ? "like" : item.liked === false ? "feedback" : "sem avaliação"}</span>
             <b>{Math.round(item.latency_ms)} ms · {formatTime(item.at)}</b>
           </div>

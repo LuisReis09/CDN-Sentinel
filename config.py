@@ -8,7 +8,7 @@ from services.content_provider import default_content_id
 
 
 MAX_SERVERS = 500
-MAX_CLIENTS = 100_000
+MAX_CLIENTS = 5_000
 
 
 @dataclass(frozen=True)

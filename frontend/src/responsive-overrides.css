@@ -28,3 +28,22 @@
     min-width: 100%;
   }
 }
+
+/* Access and feedback remain readable above maps and dialogs. */
+.form-error, .login-form [role="alert"] { color: #ffb8c3; padding: 12px; border: 1px solid #ff6177; border-radius: 8px; }
+.login-form { max-width: 420px; margin: 10vh auto; display: grid; gap: 18px; padding: 24px; }
+.login-form label { display: grid; gap: 8px; }
+.session-logout { position: fixed; bottom: 12px; right: 16px; z-index: 2100; padding: 8px 12px; background: #241d36; color: white; border: 1px solid #796495; border-radius: 8px; }
+@media (max-width: 800px) { .sidebar.sidebar-open { background: #171222; opacity: 1; } }
+
+/* Text-only panels (notes, alerts, archived context) share the panel frame but need inner spacing. */
+p.panel { margin: 0 0 16px; padding: 12px 20px; color: #8fa6bc; font-size: 12.5px; line-height: 1.6; }
+p.panel[role="alert"] { border-color: rgba(255, 181, 71, 0.55); color: #ffd89a; }
+section.panel { margin-bottom: 16px; }
+section.panel > h2 { margin: 0; padding: 18px 20px 8px; font-size: 14px; letter-spacing: -0.02em; }
+section.panel > p, section.panel > details, section.panel > button { margin: 0 20px 14px; font-size: 13px; line-height: 1.6; }
+section.panel > details > p { margin: 6px 0; font-size: 12px; color: #8fa6bc; }
+section.panel > details pre { max-height: 320px; overflow: auto; font-size: 11px; }
+.panel > .watermark-detection-result { margin: 14px 20px 20px; font-size: 13px; line-height: 1.55; }
+.panel > .watermark-detection-result > strong:first-child { font-size: 15px; }
+.panel > label:has(input[type="file"]) { display: block; margin: 0 20px 6px; font-size: 13px; }

@@ -50,7 +50,8 @@ function labelFor(event: SimulationEvent) {
     return "Simulação retomada pelo operador";
   if (event.type === "simulation_config_updated")
     return "Parâmetros da simulação atualizados";
-  return "Topologia distribuída inicializada";
+  if (event.type === "simulation_initialized") return "Topologia distribuída inicializada";
+  return `${event.type.replace(/_/g, " ")} · ${event.client_id ?? event.server_id ?? event.status ?? "evento registrado"}`;
 }
 
 export function ActivityFeed({ events }: { events: SimulationEvent[] }) {

@@ -42,10 +42,10 @@ class ManagementEngine:
         with self._lock:
             if scenario_id not in SCENARIOS:
                 raise ValueError(f"cenário inválido: {scenario_id}")
-            world = self._repository.snapshot()
+            world = self._repository.snapshot_without_clients()
             scenario = SCENARIOS[scenario_id]
             config = world.config
-            observed_paying = sum(1 for client in world.clients.values() if client.active and not client.malicious)
+            observed_paying = self._repository.client_summary()["paying_active"]
             initial = scenario.get("initial", {})
             paying = int(initial.get("clients", observed_paying or int(config.get("num_clients", 24) or 24)))
             initial_cash = float(initial.get("cash_usd", 10_000.0))
@@ -53,6 +53,7 @@ class ManagementEngine:
             initial_reputation = float(initial.get("reputation", 75.0))
             initial_satisfaction = max(0.0, min(100.0, float(initial.get("satisfaction", 75.0))))
             self._state = ManagementState(
+                reference_price_usd=initial_price,
                 simulation_id=world.simulation_id,
                 scenario_id=scenario_id,
                 seed=int(seed if seed is not None else config.get("seed", 2026)),
@@ -64,7 +65,7 @@ class ManagementEngine:
                 paying_clients=paying,
                 reputation=initial_reputation,
                 customer_satisfaction=initial_satisfaction,
-                active_clients=sum(1 for client in world.clients.values() if client.active),
+                active_clients=self._repository.client_summary()["active"],
                 objective=copy.deepcopy(scenario["objective"]),
                 load_balancing_policy=str(config.get("load_balancing_policy", "hybrid-latency-capacity")),
                 nodes={
@@ -156,16 +157,46 @@ class ManagementEngine:
                 self._state.day += 1
                 self._apply_pending_actions()
                 self._compute_metrics()
+                self._evaluate_objective()
+                if self._state.result:
+                    break
             return self.snapshot()
+
+    def _evaluate_objective(self) -> None:
+        state = self._state
+        state.objective_progress = {
+            "days": {"value": state.day, "target": state.objective.get("days", 30)},
+            "sla_pct": {"value": state.sla_compliance_pct, "target": state.objective.get("sla_pct", 99)},
+            "margin_pct": {"value": state.monthly_margin_pct, "target": state.objective.get("margin_pct", 0)},
+            "satisfaction": {"value": state.customer_satisfaction, "target": state.objective.get("satisfaction", 75)},
+        }
+        if state.cash_balance_usd < 0 or state.day >= int(state.objective.get("days", 30)):
+            state.result = "won" if state.cash_balance_usd >= 0 and all(
+                item["value"] >= item["target"] for item in state.objective_progress.values()
+            ) else "lost"
+            state.paused = True
+            self._repository.set_paused(True)
+            self._append_event("management_finished", {"result": state.result})
+
+    def preview_action(self, payload: dict) -> dict:
+        with self._lock:
+            action_type = str(payload.get("action_type", ""))
+            definition = self._registry.get(action_type)
+            investment, recurring, rationale = self._validate_action(action_type, payload.get("parameters", {}), definition)
+            return {"investment_usd": investment, "recurring_delta_usd": recurring, "rationale": rationale, "version": self._state.version}
 
     def pause(self, paused: bool) -> dict:
         with self._lock:
+            if not paused and self._state.result:
+                raise RuntimeError("partida encerrada; inicie um novo cenário")
             self._state.paused = paused
             self._state.version += 1
             self._append_event("management_paused" if paused else "management_resumed", {})
             return self.snapshot()
 
     def _validate_cooldown(self, action_type: str, cooldown_days: int) -> None:
+        if cooldown_days and any(item.action_type == action_type and item.status == "pending" for item in self._state.pending_actions):
+            raise ValueError("já existe uma decisão deste tipo pendente")
         recent = [item for item in self._state.events if item.get("type") == "management_action_applied" and item.get("action_type") == action_type]
         if recent and self._state.day - int(recent[-1].get("day", 0)) < cooldown_days:
             remaining = cooldown_days - (self._state.day - int(recent[-1].get("day", 0)))
@@ -214,19 +245,19 @@ class ManagementEngine:
                 raise ValueError("server_id ou level de cache inválido")
             if level <= self._state.nodes[server_id].cache_level:
                 raise ValueError("o nível de cache deve ser superior ao atual")
-            return definition.investment_usd * level, definition.recurring_monthly_usd * level, "cache aumenta hits e reduz cold miss, consumindo memória e banda"
+            return definition.investment_usd * level, 15.0 * (level - self._state.nodes[server_id].cache_level), "cache aumenta hits e reduz cold miss, consumindo memória e banda"
         if action_type == "load_balancing":
             policy = str(parameters.get("policy", ""))
             if policy not in {"nearest-healthy", "least-utilized", "hybrid-latency-capacity"}:
                 raise ValueError("política de balanceamento inválida")
-            return definition.investment_usd, definition.recurring_monthly_usd, "política redistribui pressão sem criar capacidade agregada"
+            return definition.investment_usd, (18.0 if policy != "nearest-healthy" else 0.0) - self._state.balancing_monthly_cost_usd, "política redistribui pressão sem criar capacidade agregada"
         if action_type == "metadata_upgrade":
             tier = str(parameters.get("tier", ""))
             if tier not in {"linear", "indexed", "read-replica"}:
                 raise ValueError("tier de metadados inválido")
             if tier == self._state.metadata_tier:
                 raise ValueError("tier de metadados já está aplicado")
-            return definition.investment_usd, definition.recurring_monthly_usd, "melhora apenas consultas de catálogo; não finge um banco externo"
+            return definition.investment_usd, {"linear": 0.0, "indexed": 30.0, "read-replica": 80.0}[tier] - self._state.metadata_monthly_cost_usd, "melhora apenas consultas de catálogo; não finge um banco externo"
         raise ValueError("ação não suportada")
 
     def _apply_pending_actions(self) -> None:
@@ -318,7 +349,7 @@ class ManagementEngine:
                 self._append_event("management_action_failed", {"action_id": action.action_id, "action_type": action.action_type, "day": self._state.day, "error": action.error})
 
     def _compute_metrics(self) -> None:
-        world = self._repository.snapshot()
+        world = self._repository.snapshot_without_clients()
         scenario = SCENARIOS[self._state.scenario_id]
         outage_day = int(scenario.get("outage_day", 0) or 0)
         if outage_day and self._state.day >= outage_day and not self._outage_applied:
@@ -345,22 +376,11 @@ class ManagementEngine:
         reference_price = float(scenario.get("initial", {}).get("monthly_price_usd", world.config.get("monthly_client_price_usd", 25.0)))
         price_ratio = self._state.monthly_price_per_client_usd / max(1.0, reference_price)
         base_population = max(0, self._state.base_paying_clients)
-        feedbacks = [
-            feedback
-            for client in world.clients.values()
-            for feedback in getattr(client, "feedback_history", [])
-            if isinstance(feedback, dict)
-        ]
-        self._state.feedback_count = len(feedbacks)
-        self._state.feedback_score = round(
-            sum(float(item.get("rating", 0)) for item in feedbacks) / max(1, len(feedbacks)) * 20,
-            2,
-        ) if feedbacks else 0.0
-        self._state.feedback_latency_avg_ms = round(
-            sum(float(item.get("latency_ms", 0)) for item in feedbacks) / max(1, len(feedbacks)),
-            2,
-        ) if feedbacks else 0.0
-        price_effect = max(0.25, min(1.35, 1.0 - 0.12 * (price_ratio - 1.0)))
+        summary = self._repository.client_summary()
+        self._state.feedback_count = summary["feedback_count"]
+        self._state.feedback_score = round(summary["feedback_score"], 2)
+        self._state.feedback_latency_avg_ms = round(summary["feedback_latency_avg_ms"], 2)
+        price_effect = min(1.35, max(0.001, price_ratio) ** -1.6)
         quality_effect = max(0.35, min(1.35, 0.75 + (self._state.customer_satisfaction - 50.0) / 100.0))
         reputation_effect = max(0.65, min(1.2, 0.8 + self._state.reputation / 200.0))
         capacity_hint = float(scale.get("capacity_rps", scale.get("total_capacity", 0.0)))
@@ -395,8 +415,8 @@ class ManagementEngine:
             self._append_event("clients_arrived", {"count": self._state.arrivals_today, "population": next_paying_clients, "reason": "rede_saudavel_preco_satisfacao_reputacao_cenario"})
         if self._state.departures_today:
             self._append_event("clients_departed", {"count": self._state.departures_today, "population": next_paying_clients, "reason": "churn_por_latencia_preco_qualidade_ou_capacidade"})
-        world = self._repository.snapshot()
-        self._state.active_clients = sum(1 for client in world.clients.values() if client.active and not client.malicious)
+        world = self._repository.snapshot_without_clients()
+        self._state.active_clients = self._repository.client_summary()["paying_active"]
         self._state.churned_clients = self._state.departures_total
         self._state.demand_rps = round(max(0.0, self._state.paying_clients * float(world.config.get("demand_rps_per_client", 0.25)) * (1.0 + growth * self._state.day)), 3)
         cache_bonus = 1.0 + (sum(node.cache_hit_rate for node in self._state.nodes.values()) / max(1, len(self._state.nodes))) * 0.15
@@ -465,6 +485,7 @@ class ManagementEngine:
         if self._state.day == 0 or not self._state.history or self._state.history[-1].get("day") != self._state.day:
             self._state.history.append(record)
             self._state.history = self._state.history[-60:]
+        previous_alerts = {item["message"] for item in self._state.alerts}
         self._state.alerts = []
         if self._state.utilization >= 0.75:
             self._state.alerts.append({"severity": "warning", "message": f"Pressão de capacidade em {round(self._state.utilization * 100)}%; compare escala vertical e horizontal."})
@@ -479,7 +500,10 @@ class ManagementEngine:
                 "message": f"SLA fora da meta ≤ {slo_p95:g} ms nas 5% de entregas mais lentas: {'; '.join(slo_reasons)}.",
             })
         if outage_factor < 1:
-            self._state.alerts.append({"severity": "critical", "message": "Evento de cenário: queda de nó reduziu a capacidade agregada; verifique failover no Network Lab."})
+            self._state.alerts.append({"severity": "critical", "message": "Evento de cenário: queda de nó reduziu a capacidade agregada; inspecione o failover e os nós no mapa."})
+        for alert in self._state.alerts:
+            if alert["message"] not in previous_alerts:
+                self._append_event("management_alert", alert)
         self._state.updated_at = time.time() if hasattr(self._state, "updated_at") else None
 
     def _sync_population(self, target_paying_clients: int) -> None:

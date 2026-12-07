@@ -36,6 +36,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   }
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (response.status === 401 && path !== "/auth/login") window.dispatchEvent(new Event("cdn-session-expired"));
     const detail = body.error ?? body.message ?? body.detail;
     const fieldDetails = body.errors && typeof body.errors === "object"
       ? ` ${Object.entries(body.errors as Record<string, unknown>).map(([field, value]) => `${field}: ${String(value)}`).join("; ")}`
@@ -75,6 +76,8 @@ export const api = {
     await request("/auth/logout", { method: "POST" });
     csrfToken = "";
   },
+  previewManagementAction: (payload: Record<string, unknown>) => request<{ investment_usd: number; recurring_delta_usd: number; rationale: string }>("/management/actions/preview", { method: "POST", body: JSON.stringify(payload) }),
+  client: (id: string) => request<import("./types").Client>(`/clients/${encodeURIComponent(id)}`),
   overview: () => request<Overview>("/observability/overview"),
   realtimeUrl: () => `${API_BASE}/observability/realtime/stream`,
   status: () => request<SimulationStatus>("/control/simulation/status"),

@@ -204,6 +204,7 @@ class BlacklistService:
             )
             self._repository.add_blacklist(entry)
             client.active = False
+            client.online = False
             self.release_quarantine(claim.client_id, "permanent forensic verdict")
         try:
             result = self._http_client.submit_blacklist(detecting_server, entry.to_internal_dict())

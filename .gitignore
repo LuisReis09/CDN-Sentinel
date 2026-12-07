@@ -9,3 +9,4 @@ data/runtime/
 data/datasets/youtube_clipped_videos/
 supabase/.temp/
 *.tsbuildinfo
+apresentacao/

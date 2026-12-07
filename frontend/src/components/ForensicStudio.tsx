@@ -19,13 +19,14 @@ import type { ForensicStudio as StudioResult } from "../types";
 type CatalogVideo = { video_id: string; label: string };
 type VideoKey = "original" | "control" | "watermarked" | "residual" | "difference";
 
+let savedResult: StudioResult | null = null;
+
 const steps = [
   { key: "source", label: "Fonte", detail: "O arquivo original e seus bytes antes da marca.", icon: Video },
   { key: "claim", label: "Claim", detail: "A identidade da sessão em JSON, antes da cifra.", icon: FileKey2 },
   { key: "envelope", label: "Envelope", detail: "AES-256-GCM, nonce, ciphertext, tag e HMAC.", icon: LockKeyhole },
   { key: "ecc", label: "ECC", detail: "Bits de sincronização e redundância SECDED.", icon: ShieldCheck },
-  { key: "embedding", label: "Inserção", detail: "O marcador QIM3 nos coeficientes do vídeo.", icon: Eye },
-  { key: "delivery", label: "Entrega", detail: "O MP4 marcado e a comparação com o controle.", icon: Video },
+  { key: "embedding", label: "Marca e entrega", detail: "Inserção QIM3, arquivo entregue e comparação com o controle.", icon: Eye },
   { key: "capture", label: "Captura", detail: "A cópia marcada submetida à investigação local.", icon: Search },
   { key: "extraction", label: "Extração", detail: "Leitura visual, testes de resistência e ledger.", icon: Fingerprint },
   { key: "recovered", label: "Claim recuperado", detail: "Autenticação, descriptografia e decisão.", icon: CheckCircle2 },
@@ -44,7 +45,8 @@ function pretty(value: unknown) {
 }
 
 export function ForensicStudio({ onError }: { onError: (message: string) => void }) {
-  const [result, setResult] = useState<StudioResult | null>(null);
+  const [result, setResult] = useState<StudioResult | null>(savedResult);
+  useEffect(() => { savedResult = result; }, [result]);
   const [progress, setProgress] = useState<Record<string, unknown>>({});
   const [busy, setBusy] = useState(false);
   const [activeStep, setActiveStep] = useState(0);
@@ -103,13 +105,13 @@ export function ForensicStudio({ onError }: { onError: (message: string) => void
           setProgress((current) => ({ ...current, ...data, stage }));
           const nextStep: Record<string, number> = {
             source: 0, claim: 1, envelope: 2, ecc: 3,
-            embedding: 4, media: 5, detection: 7, robustness: 7,
+            embedding: 4, media: 4, detection: 6, robustness: 6,
           };
           if (stage in nextStep) setActiveStep(nextStep[stage]);
         },
       );
       setResult(completed);
-      setActiveStep(8);
+      setActiveStep(7);
     } catch (cause) {
       onError(cause instanceof Error ? cause.message : "Falha ao executar o ensaio de watermark.");
     } finally {
@@ -172,6 +174,9 @@ export function ForensicStudio({ onError }: { onError: (message: string) => void
         </>;
       case "claim":
         return claimBefore ? <>
+          <div className="studio-facts studio-claim-summary">
+                {Object.entries(claimBefore as Record<string, unknown>).map(([key, value]) => <Field key={key} label={key.replace(/_/g, " ")} value={value} />)}
+          </div>
           <JsonView label="Payload do claim antes da criptografia" value={claimBefore} />
           <p className="studio-explain">Este JSON é o dado vinculado à sessão. O backend o cifra antes de criar o token; a marca visual carrega um identificador derivado do token.</p>
         </> : <Pending text="Aguardando o backend emitir o claim da sessão." />;
@@ -204,32 +209,21 @@ export function ForensicStudio({ onError }: { onError: (message: string) => void
         </> : <Pending text="Aguardando a codificação dos bits reais do marcador." />;
       case "embedding":
         return <>
-          {media(["watermarked", "residual"])}
+          {media(["watermarked", "control", "original", "residual", "difference"])}
           <div className="studio-facts">
             <Field label="Marcador emitido" value={result?.issued_marker ?? progress.issued_marker} />
             <Field label="Algoritmo" value={result?.algorithm_id ?? "QIM3 / DCT com máscara perceptual"} />
+            {quality && <Field label="Qualidade vs. controle H.264" value={`PSNR ${quality.psnr_db.toFixed(2)} dB · SSIM ${quality.ssim_windowed.toFixed(4)} · MS-SSIM ${quality.ms_ssim_3scale_approx.toFixed(4)}`} wide />}
+            {result && <Field label="SHA-256 do arquivo entregue" value={result.media_payloads.watermarked.sha256} wide />}
             {result && <Field label="Leitura do resíduo" value={result.diagnostics.residual} wide />}
           </div>
-          <p className="studio-explain">O resíduo amplia a diferença para estudo. O arquivo marcado mantém a intensidade real definida pelo algoritmo.</p>
-        </>;
-      case "delivery":
-        return <>
-          {media(["original", "control", "watermarked", "difference"])}
-          {quality && <div className="studio-metrics">
-            <Metric label="PSNR vs. controle" value={quality.psnr_db.toFixed(2) + " dB"} />
-            <Metric label="SSIM janelado" value={quality.ssim_windowed.toFixed(4)} />
-            <Metric label="MS-SSIM 3 escalas" value={quality.ms_ssim_3scale_approx.toFixed(4)} />
-            <Metric label="Pico de luma regional" value={quality.region_mean_abs_luma_max.toFixed(2)} />
-          </div>}
           {result && <>
             <div className="studio-facts">
-              <Field label="SHA-256 do MP4 entregue" value={result.media_payloads.watermarked.sha256} wide />
               <Field label="Tamanho do MP4 entregue" value={result.media_payloads.watermarked.size_bytes + " bytes"} />
-              <Field label="Primeiros 48 bytes (Base64)" value={result.media_payloads.watermarked.prefix_base64} wide />
             </div>
-            <JsonView label="Alinhamento das variantes" value={result.video_alignment} />
+            <JsonView label="Alinhamento e bytes das variantes" value={{ alignment: result.video_alignment, delivered_prefix_base64: result.media_payloads.watermarked.prefix_base64 }} />
           </>}
-          <p className="studio-explain">O controle usa o mesmo H.264/CRF24 sem marca. A diferença 8× isola o sinal que sobreviveu à codificação; o cliente recebe somente o MP4 marcado.</p>
+          <p className="studio-explain">O controle usa o mesmo H.264/CRF24 sem marca. A diferença 8× isola o sinal; o cliente recebe somente o MP4 marcado.</p>
         </>;
       case "capture":
         return <>
@@ -250,7 +244,7 @@ export function ForensicStudio({ onError }: { onError: (message: string) => void
           </div> : <Pending text="Aguardando a extração visual, sem receber o token esperado." />}
           {robustness && <RobustnessPanel checks={robustness} />}
           {videoVariants?.detection_map && <div className="studio-detection-map"><img src={videoVariants.detection_map} alt="Correlação real dos blocos QIM no primeiro quadro analisado" /><p>Verde: concordância com o marcador. Vermelho: divergência. Cinza: bloco mascarado.</p></div>}
-          {detection && <details className="studio-evidence-details"><summary>Ver evidência visual completa em JSON</summary><JsonView label="Evidência visual extraída" value={detection} /></details>}
+          {detection && <JsonView label="Evidência visual completa em JSON" value={detection} />}
         </>;
       case "recovered":
         return result ? <>
@@ -269,7 +263,12 @@ export function ForensicStudio({ onError }: { onError: (message: string) => void
             <Metric label="Decisão" value={result.investigation.decision} />
           </div>
           {result.forensic_envelope.claim_after_decryption
-            ? <JsonView label="Claim recuperado do vídeo após HMAC, AES-GCM e ledger" value={result.forensic_envelope.claim_after_decryption} />
+            ? <>
+              <div className="studio-facts studio-claim-summary">
+                {Object.entries(result.forensic_envelope.claim_after_decryption as Record<string, unknown>).map(([key, value]) => <Field key={key} label={key.replace(/_/g, " ")} value={value} />)}
+              </div>
+              <JsonView label="Claim recuperado do vídeo · JSON técnico" value={result.forensic_envelope.claim_after_decryption} />
+            </>
             : <Pending text="Nenhum claim foi autenticado a partir do vídeo. A descriptografia do token emitido não substitui a extração visual." />}
           <JsonView label="Investigação e vínculo de conteúdo" value={result.investigation} />
           <div className="studio-facts">
@@ -327,8 +326,8 @@ export function ForensicStudio({ onError }: { onError: (message: string) => void
       </div>
 
       <div className="studio-rails">
-        <StageRail title="01 · Criptografia e entrega" subtitle="Da fonte à versão enviada ao cliente" stages={steps.slice(0, 6)} offset={0} activeStep={activeStep} onSelect={setActiveStep} />
-        <StageRail title="02 · Extração e descriptografia" subtitle="Do vídeo analisado ao claim recuperado" stages={steps.slice(6)} offset={6} activeStep={activeStep} onSelect={setActiveStep} />
+        <StageRail title="01 · Emissão e entrega" subtitle="Da fonte ao vídeo marcado" stages={steps.slice(0, 5)} offset={0} activeStep={activeStep} onSelect={setActiveStep} />
+        <StageRail title="02 · Investigação" subtitle="Da captura ao claim recuperado" stages={steps.slice(5)} offset={5} activeStep={activeStep} onSelect={setActiveStep} />
       </div>
 
       <section className="studio-workbench" aria-live="polite">
@@ -371,7 +370,7 @@ function Field({ label, value, wide = false }: { label: string; value: unknown; 
 }
 
 function JsonView({ label, value }: { label: string; value: unknown }) {
-  return <div className="studio-json"><strong>{label}</strong><pre>{pretty(value)}</pre></div>;
+  return <details className="studio-json"><summary>{label} · abrir detalhes</summary><pre>{pretty(value)}</pre></details>;
 }
 
 function Metric({ label, value }: { label: string; value: string }) {

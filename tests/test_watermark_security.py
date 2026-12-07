@@ -3,6 +3,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image, ImageFilter
@@ -103,11 +104,18 @@ class WatermarkSecurityTests(unittest.TestCase):
         self.assertEqual(detected_base64.status_code, 200, detected_base64.get_json())
         self.assertEqual(detected_base64.get_json()["status"], "VALID")
 
-        video_token, _claim = controller.watermark_service.issue("client-video-route", "server-video-route", 0, "video-route")
+        # Keep the short, codec-sensitive video fixture reproducible. Its
+        # random token used to produce different bit patterns on every CI run.
+        with patch("utils.crypto.os.urandom", return_value=bytes(range(12))):
+            video_token = create_watermark_token(
+                "client-video-route", "server-video-route", 1.0,
+                "chunk-video-route", controller.watermark_service.secret_key, "video-route",
+            )
+        controller.watermark_service.register_token(video_token)
         source, _content_type = get_video_asset("cdn_sentinel_demo", "original")
         with tempfile.TemporaryDirectory(prefix="cdn-watermark-test-") as temporary:
             marked_video = Path(temporary) / "marked.mp4"
-            embed_video(source, marked_video, video_token, controller.watermark_service.secret_key)
+            embed_video(source, marked_video, video_token, controller.watermark_service.secret_key, strength=48)
             with marked_video.open("rb") as video_file:
                 detected_video = client.post(
                     "/api/security/watermark/detect",

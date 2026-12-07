@@ -70,6 +70,7 @@ export function NetworkLabPage({
   }
 
   async function resetMetrics() {
+    if (!window.confirm("Limpar os gráficos e zerar os contadores desta execução?")) return;
     setBusy("reset");
     try {
       await api.resetMetrics();
@@ -137,7 +138,7 @@ export function NetworkLabPage({
           <button
             className="secondary-button"
             onClick={() => void resetMetrics()}
-            disabled={busy !== null}
+            disabled={busy !== null || !overview.status.initialized || overview.status.lifecycle === "ended"}
           >
             <RotateCcw size={14} /> resetar métricas
           </button>
@@ -149,7 +150,7 @@ export function NetworkLabPage({
               server={server}
               latency={latency}
               dropRate={dropRate}
-              busy={busy !== null}
+              busy={busy !== null || !overview.status.initialized || overview.status.lifecycle === "ended"}
               onFault={applyFault}
             />
           ))}
@@ -185,7 +186,7 @@ export function NetworkLabPage({
                   </div>
                   <span>
                     {Math.round(item.end_to_end_ms ?? item.latency_ms)} ms
-                    <small>e2e real</small>
+                    <small>{item.client_id === "aggregate" ? "lote simulado" : "entrega HTTP"}</small>
                   </span>
                 </div>
               ))}

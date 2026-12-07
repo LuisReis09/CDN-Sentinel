@@ -235,10 +235,16 @@ export function useDashboardData() {
     };
   }, []);
 
-  const freshness = connected ? "LIVE" : lastSuccessAt ? "STALE" : "OFFLINE";
+  const [clock, setClock] = useState(Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const fresh = connected && lastSuccessAt !== null && clock - lastSuccessAt < 8000;
+  const freshness = fresh ? "LIVE" : lastSuccessAt ? "STALE" : "OFFLINE";
   return {
     overview,
-    connected,
+    connected: fresh,
     loading,
     error,
     freshness,

@@ -13,6 +13,14 @@ from threading import RLock
 from services.supabase_store import SupabaseLedgerBackend, SupabaseUnavailable
 
 
+# The remote ledger appends with "read last hash, then insert". Every forensic
+# event is written by the backend process (per-server monitor threads, the
+# Studio and reviews), so serializing that read-modify-write inside the process
+# prevents two concurrent investigations from linking to the same previous
+# hash and forking the HMAC chain.
+_EVENT_APPEND_LOCK = RLock()
+
+
 class WatermarkRegistryCollision(ValueError):
     """Raised when two authenticated tokens claim the same visual marker."""
 
@@ -245,7 +253,7 @@ class WatermarkRegistry:
             payload = remote_row["claim"]
             canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
             if hashlib.sha256(canonical.encode("utf-8")).hexdigest() != remote_row["claim_hash"]:
-                raise ValueError("integridade do claim da sessÃ£o invÃ¡lida")
+                raise ValueError("integridade do claim da sessão inválida")
             return {"claim_token": remote_row["claim_token"], "claim": payload}
         with self._lock, closing(self._connect()) as connection:
             row = connection.execute(
@@ -269,7 +277,7 @@ class WatermarkRegistry:
             payload = remote_row["claim"]
             canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
             if hashlib.sha256(canonical.encode("utf-8")).hexdigest() != remote_row["claim_hash"]:
-                raise ValueError("integridade do claim no ledger invÃ¡lida")
+                raise ValueError("integridade do claim no ledger inválida")
             return remote_row
         with self._lock, closing(self._connect()) as connection:
             row = connection.execute(
@@ -285,6 +293,10 @@ class WatermarkRegistry:
         return {"watermark_id": str(row[0]), "claim_token": str(row[1]), "claim": payload, "claim_hash": str(row[3])}
 
     def append_forensic_event(self, secret_key: str, event_type: str, payload: dict, watermark_id: str | None = None) -> dict:
+        with _EVENT_APPEND_LOCK:
+            return self._append_forensic_event(secret_key, event_type, payload, watermark_id)
+
+    def _append_forensic_event(self, secret_key: str, event_type: str, payload: dict, watermark_id: str | None = None) -> dict:
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         key_id = self.key_id(secret_key)
         mirrored, remote_events = self._remote_call(lambda remote: remote.events(key_id))
@@ -398,7 +410,7 @@ class WatermarkRegistry:
             canonical = json.dumps(fields, separators=(",", ":"), ensure_ascii=False)
             expected = hmac.new(secret_key.encode(), canonical.encode(), hashlib.sha256).hexdigest()
             if not hmac.compare_digest(str(remote_row["record_mac"]), expected):
-                raise ValueError("integridade da sessÃ£o A/B invÃ¡lida")
+                raise ValueError("integridade da sessão A/B inválida")
             return dict(zip(("session_id", "client_id", "content_id", "watermark_id", "cache_id", "fingerprint"), fields))
         with self._lock, closing(self._connect()) as connection:
             row = connection.execute(

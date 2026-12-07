@@ -64,7 +64,7 @@ class ActionRegistry:
         try:
             return self._definitions[action_type]
         except KeyError as exc:
-            raise ValueError(f"action_type inválido; use um dos seis tipos registrados: {', '.join(self.action_types)}") from exc
+            raise ValueError(f"action_type inválido; use um dos {len(self._definitions)} tipos registrados: {', '.join(self.action_types)}") from exc
 
     def definitions(self) -> list[dict[str, Any]]:
         return [item.to_dict() for item in self._definitions.values()]

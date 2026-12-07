@@ -17,11 +17,19 @@ class SimulationRepository:
         self._history: List[dict] = []
         self._lock = RLock()
         self._persistence = persistence
+        self._last_checkpoint_at = 0.0
 
     def checkpoint(self) -> None:
         """Persist a bounded checkpoint when a durable backend is configured."""
-        if self._persistence:
-            self._persistence.checkpoint(self.snapshot())
+        if not self._persistence or not getattr(self._persistence, "enabled", False):
+            return
+        with self._lock:
+            now = time.monotonic()
+            if now - self._last_checkpoint_at < 1.0:
+                return
+            self._last_checkpoint_at = now
+            snapshot = copy.deepcopy(self._state)
+        self._persistence.checkpoint(snapshot)
 
     def storage_status(self) -> dict:
         if not self._persistence:
@@ -53,6 +61,8 @@ class SimulationRepository:
                 "ended_at": ended_at,
                 "end_reason": reason,
                 "configuration": copy.deepcopy(self._state.config),
+                "management": copy.deepcopy(self._state.management),
+                "events_total": self._state.events_total,
                 "servers": [server.to_dict() for server in self._state.servers.values()],
                 "clients": [client.to_dict() for client in clients[:max(0, client_sample_limit)]],
                 "clients_total": len(clients),
@@ -94,6 +104,7 @@ class SimulationRepository:
         with self._lock:
             snapshot = copy.copy(self._state)
             snapshot.config = copy.deepcopy(self._state.config)
+            snapshot.management = copy.deepcopy(self._state.management)
             snapshot.clients = {}
             snapshot.servers = copy.deepcopy(self._state.servers)
             snapshot.blacklist = copy.deepcopy(self._state.blacklist)
@@ -118,8 +129,15 @@ class SimulationRepository:
             demand_rps = 0.0
             demand_available_rps = 0.0
             requests_generated = 0
+            feedback_count = 0
+            feedback_score_sum = 0.0
+            feedback_latency_sum = 0.0
             blocked = 0
             for client in clients:
+                count = len(client.feedback_history)
+                feedback_count += count
+                feedback_score_sum += count * client.feedback_score
+                feedback_latency_sum += count * client.feedback_latency_avg_ms
                 if client.active:
                     active += 1
                     if client.online:
@@ -144,9 +162,12 @@ class SimulationRepository:
                 "demand_available_rps": round(demand_available_rps, 4),
                 "requests_generated": requests_generated,
                 "blocked": blocked,
+                "feedback_count": feedback_count,
+                "feedback_score": feedback_score_sum / max(1, feedback_count),
+                "feedback_latency_avg_ms": feedback_latency_sum / max(1, feedback_count),
             }
 
-    def client_sample(self, limit: int = 2_000, priority_ids: Iterable[str] | None = None) -> list[Client]:
+    def client_sample(self, limit: int = 2_000, priority_ids: Iterable[str] | None = None, *, include_history: bool = True) -> list[Client]:
         """Return a bounded deterministic sample, keeping priority clients visible.
 
         The API intentionally does not send every client of a large simulation
@@ -169,7 +190,15 @@ class SimulationRepository:
                 client for client_id, client in self._state.clients.items()
                 if client_id not in selected_ids
             )
-            return copy.deepcopy(selected[:maximum])
+            if include_history:
+                return copy.deepcopy(selected[:maximum])
+            result = []
+            for client in selected[:maximum]:
+                summary = copy.copy(client)
+                summary.watch_history = []
+                summary.feedback_history = []
+                result.append(copy.deepcopy(summary))
+            return result
 
     def state_ref(self) -> SimulationState:
         """Return the live state for short, repository-owned mutations only.
@@ -264,6 +293,7 @@ class SimulationRepository:
             enriched.setdefault("trace_id", enriched.get("request_id") or f"trace-{uuid.uuid4().hex[:16]}")
             enriched.setdefault("event_id", f"evt-{uuid.uuid4().hex[:12]}")
             self._state.events.append(enriched)
+            self._state.events_total += 1
             self._state.events = self._state.events[-500:]
         self.checkpoint()
 
@@ -309,6 +339,14 @@ class NodeRepository:
         self._queue_wait_samples = 0
         self._recent_request_times: List[float] = []
         self._lock = RLock()
+
+    def reset_metrics(self) -> None:
+        with self._lock:
+            self._requests_total = self._errors_total = self._consecutive_errors = 0
+            self._queue_rejected = self._queue_wait_samples = 0
+            self._queue_wait_sum_ms = 0.0
+            self._recent_request_times.clear()
+            self._last_request_at = None
 
     def is_blacklisted(self, client_id: str) -> bool:
         with self._lock:

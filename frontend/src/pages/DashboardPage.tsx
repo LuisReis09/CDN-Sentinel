@@ -1,6 +1,8 @@
 import { Activity, Ban, Globe2, HeartPulse, Network, Power, Server, Users } from "lucide-react";
 import { useState } from "react";
+import { useClientDetail } from "../hooks/useClientDetail";
 import { api } from "../api";
+import { ActivityFeed } from "../components/ActivityFeed";
 import { ControlPanel } from "../components/ControlPanel";
 import {
   MapBrushToolbar,
@@ -41,12 +43,7 @@ export function DashboardPage({
   const observedLatencies = overview.recent_traffic
     .map((item) => item.end_to_end_ms)
     .filter((value): value is number => typeof value === "number");
-  const avgLatency = observedLatencies.length
-    ? Math.round(
-        observedLatencies.reduce((sum, value) => sum + value, 0) /
-          observedLatencies.length,
-      )
-    : null;
+  const avgLatency = observedLatencies.length ? status.scalability.average_latency_ms : null;
   const latencyTone =
     avgLatency === null
       ? "warning"
@@ -69,8 +66,9 @@ export function DashboardPage({
   const visibleServers = activeNode
     ? overview.servers.filter((server) => server.server_id === activeNode)
     : overview.servers;
+  const clientDetail = useClientDetail(activeClient, overview.status.updated_at);
   const selectedClient = activeClient
-    ? clients.find((client) => client.client_id === activeClient)
+    ? (() => { const client = clients.find(item => item.client_id === activeClient); return client && { ...client, watch_history: clientDetail?.watch_history ?? [], feedback_history: clientDetail?.feedback_history ?? [] }; })()
     : undefined;
   const selectedClientHistory = selectedClient?.watch_history ?? [];
   const selectedClientWatch = selectedClientHistory[selectedClientHistory.length - 1];
@@ -122,7 +120,7 @@ export function DashboardPage({
       <header className="page-header">
         <div>
           <p className="eyebrow">GLOBAL DELIVERY FABRIC / LIVE TELEMETRY</p>
-          <h1>Command center</h1>
+          <h1>Central de operações</h1>
           <p className="page-lead">
             Observe o cliente, a CDN, o watermark, o monitor e a governança com
             processos e mensagens visíveis.
@@ -134,7 +132,7 @@ export function DashboardPage({
           />
           {connected
             ? status.lifecycle === "ended"
-              ? "simulaÃ§Ã£o encerrada"
+              ? "simulação encerrada"
               : "control plane online"
             : "backend desconectado"}
         </div>
@@ -177,8 +175,8 @@ export function DashboardPage({
           value={status.blacklisted_total}
           caption={
             status.forensic_pending_total
-              ? `${status.forensic_pending_total} em anÃ¡lise forense`
-              : "propagada via gossip"
+              ? `${status.forensic_pending_total} em análise forense`
+              : "registro de bloqueios, incluindo clientes removidos"
           }
           icon={Ban}
           tone="red"
@@ -201,7 +199,7 @@ export function DashboardPage({
                   ? `amostra ${overview.clients.length}/${status.clients_total} clientes`
                   : `${overview.clients.length} clientes visíveis`}
               </div>
-              <MapBrushToolbar mode={editMode} onChange={setEditMode} />
+              {status.initialized && status.lifecycle !== "ended" && <MapBrushToolbar mode={editMode} onChange={setEditMode} />}
             </div>
           </div>
           <MapView
@@ -251,6 +249,7 @@ export function DashboardPage({
         servers={visibleServers}
         selected={activeNode}
         onSelect={setActiveNode}
+        disabled={!status.initialized || status.lifecycle === "ended"}
         powerBusy={powerBusy}
         onTogglePower={async (server) => {
           setPowerBusy(server.server_id);
@@ -264,6 +263,7 @@ export function DashboardPage({
           }
         }}
       />
+      <p className="panel">Tráfego virtual é simulado em lotes; as entregas HTTP e capturas forenses são contabilizadas separadamente. O controlador central coordena decisões e métricas: sua indisponibilidade interrompe o painel. Neste simulador, o rótulo origin descreve a topologia e usa o mesmo mecanismo de entrega dos nós edge.</p>
       <ScalabilityPanel status={status} />
       {placement && (
         <MapPlacementDialog
@@ -275,6 +275,7 @@ export function DashboardPage({
           onSubmit={createPlacement}
         />
       )}
+      <section className="panel"><h2>Eventos de segurança e operação</h2><ActivityFeed events={overview.recent_events.filter(event => !["simulation_tick", "client_request_batch"].includes(event.type))} /></section>
     </main>
   );
 }
@@ -293,12 +294,14 @@ function NodeHealthPanel({
   servers,
   selected,
   onSelect,
+  disabled,
   powerBusy,
   onTogglePower,
 }: {
   servers: ServerNode[];
   selected: string | null;
   onSelect: (id: string | null) => void;
+  disabled: boolean;
   powerBusy: string | null;
   onTogglePower: (server: ServerNode) => void;
 }) {
@@ -328,7 +331,7 @@ function NodeHealthPanel({
             <span className="node-health-stat">
               <b>{server.requests_total ?? 0}</b>
               <small>requests total</small>
-              <small>sim. {server.simulated_requests_total ?? 0} · HTTP {server.http_requests_total ?? 0}</small>
+              <small>sim. {server.simulated_requests_total ?? 0} · HTTP {server.http_requests_total ?? 0}</small><small>Falha ativa: {server.fault?.offline ? "nó desligado" : server.fault?.extra_latency_ms || server.fault?.drop_rate ? `${server.fault.extra_latency_ms ?? 0} ms adicionais · ${Math.round((server.fault.drop_rate ?? 0) * 100)}% de perda` : "nenhuma"}</small>
             </span>
             <span className="node-health-stat">
               <b>{server.errors_total ?? 0}</b>
@@ -343,11 +346,11 @@ function NodeHealthPanel({
               <small>P95</small>
             </span>
             <span className="node-health-stat">
-              <b>{server.blacklist_size}</b>
+              <b>{server.blacklist_size} · {server.blacklist_synced == null ? "sem confirmação" : server.blacklist_synced ? "sincronizado" : "divergente"}</b>
               <small>blacklist local</small>
               <small>{server.cache_hits ?? 0} hits · {server.cache_misses ?? 0} misses</small>
             </span>
-            <button type="button" className={`node-power-button ${server.fault?.offline ? "is-off" : ""}`} title={server.fault?.offline ? "Reativar nó CDN" : "Desativar nó CDN"} aria-label={server.fault?.offline ? `Reativar ${server.server_id}` : `Desativar ${server.server_id}`} disabled={powerBusy === server.server_id} onClick={() => onTogglePower(server)}><Power size={15} /><span>{server.fault?.offline ? "ON" : "OFF"}</span></button>
+            <button type="button" className={`node-power-button ${server.fault?.offline ? "is-off" : ""}`} title={JSON.stringify(server.fault ?? {}) + " · " + (server.fault?.offline ? "Reativar nó CDN" : "Desativar nó CDN")} aria-label={server.fault?.offline ? `Reativar ${server.server_id}` : `Desativar ${server.server_id}`} disabled={disabled || powerBusy === server.server_id} onClick={() => onTogglePower(server)}><Power size={15} /><span>{server.fault?.offline ? "Ligar" : "Desligar"}</span></button>
           </div>
         ))}
         {servers.length === 0 && (

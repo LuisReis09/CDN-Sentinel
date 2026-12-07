@@ -301,6 +301,50 @@ class SecurityAndNetworkTests(unittest.TestCase):
             ledger.rows[-1]["payload_json"]["decision"] = "reject"
             self.assertFalse(registry.verify_forensic_events("remote-ledger-secret"))
 
+    def test_concurrent_remote_appends_do_not_fork_the_forensic_chain(self):
+        import threading
+        import time as time_module
+
+        class SlowLedger:
+            """Remote backend whose read-then-insert window exposes races."""
+
+            available = True
+
+            def __init__(self):
+                self.rows = []
+                self.lock = threading.Lock()
+
+            def events(self, _key_id, _watermark_id=None):
+                with self.lock:
+                    snapshot = list(self.rows)
+                time_module.sleep(0.01)
+                return snapshot
+
+            def append_event(self, key_id, watermark_id, event_type, payload, payload_hash, previous_hash, created_at):
+                with self.lock:
+                    self.rows.append({
+                        "event_id": len(self.rows) + 1, "watermark_id": watermark_id,
+                        "event_type": event_type, "payload_json": dict(payload),
+                        "payload_hash": payload_hash, "previous_hash": previous_hash,
+                        "created_at": created_at,
+                    })
+
+        with tempfile.TemporaryDirectory() as directory:
+            registry = WatermarkRegistry(os.path.join(directory, "registry.sqlite3"))
+            ledger = SlowLedger()
+            registry._remote = ledger
+            workers = [
+                threading.Thread(target=registry.append_forensic_event, args=("race-secret", "INVESTIGATION_COMPLETED", {"index": index}))
+                for index in range(8)
+            ]
+            for worker in workers:
+                worker.start()
+            for worker in workers:
+                worker.join()
+            self.assertEqual(len(ledger.rows), 8)
+            self.assertEqual(len({row["previous_hash"] for row in ledger.rows}), 8)
+            self.assertTrue(registry.verify_forensic_events("race-secret"))
+
     def test_forensic_hold_stops_simulated_progress_before_real_proof_is_ready(self):
         class FakeStream:
             def stream(self, client, state, chunk_number, **_kwargs):
@@ -481,9 +525,9 @@ class SecurityAndNetworkTests(unittest.TestCase):
         self.assertEqual(SimulationConfig.from_payload({"slo_p95_ms": 180, "demand_rps_per_client": 2}).slo_p95_ms, 180)
 
     def test_scale_limits_and_pressure_states_are_explicit(self):
-        config = SimulationConfig.from_payload({"num_servers": 500, "num_clients": 100000})
+        config = SimulationConfig.from_payload({"num_servers": 500, "num_clients": 5000})
         self.assertEqual(config.num_servers, 500)
-        self.assertEqual(config.num_clients, 100000)
+        self.assertEqual(config.num_clients, 5000)
         repository = SimulationRepository()
         server = CDNServer("cdn-01", "127.0.0.1", 5101, 0, 0, "Test", status="healthy", capacity_rps=10)
         clients = {f"client-{index}": Client(f"client-{index}", 0, 0, "Test") for index in range(36)}

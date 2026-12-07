@@ -43,6 +43,9 @@ class ManagementState:
     simulation_id: str = ""
     scenario_id: str = "free"
     seed: int = 2026
+    result: str | None = None
+    objective_progress: dict[str, Any] = field(default_factory=dict)
+    reference_price_usd: float = 25.0
     day: int = 0
     paused: bool = False
     version: int = 0

@@ -34,10 +34,19 @@ def _cached_video_files(root: Path, refresh_window: int) -> tuple[Path, ...]:
     del refresh_window
     if not root.is_dir():
         return ()
-    return tuple(sorted(
-        (path for path in root.rglob("*") if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS),
-        key=lambda path: path.relative_to(root).as_posix().lower(),
-    ))
+    # os.walk classifies entries from the directory listing itself, so the scan
+    # costs one listing per directory instead of one stat() per file. That
+    # matters on bind mounts (Docker Desktop), where a per-file stat over the
+    # ~8k files of the snapshot took longer than the node's stream timeout.
+    # Hidden directories (the Hugging Face ".cache" metadata) hold no videos.
+    videos: list[Path] = []
+    for directory, subdirectories, files in os.walk(root):
+        subdirectories[:] = [name for name in subdirectories if not name.startswith(".")]
+        videos.extend(
+            Path(directory) / name for name in files
+            if Path(name).suffix.lower() in VIDEO_EXTENSIONS
+        )
+    return tuple(sorted(videos, key=lambda path: path.relative_to(root).as_posix().lower()))
 
 
 class ContentProvider(Protocol):

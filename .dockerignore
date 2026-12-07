@@ -9,3 +9,7 @@ frontend/dist
 .env
 data/media/generated
 data/datasets/youtube_clipped_videos
+**/.pytest_cache
+**/__pycache__
+data/runtime
+frontend/.pytest_cache

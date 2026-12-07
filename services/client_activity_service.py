@@ -43,7 +43,9 @@ class ClientActivityService:
     def stop(self) -> None:
         self._stop_event.set()
         if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=1.0)
+            self._thread.join(timeout=30.0)
+            if self._thread.is_alive():
+                raise RuntimeError("a atividade anterior ainda está encerrando; tente novamente")
         self._thread = None
 
     def configure_tick_interval(self, tick_interval_seconds: float) -> None:
@@ -51,12 +53,12 @@ class ClientActivityService:
         self._tick_interval_seconds = max(0.25, float(tick_interval_seconds))
 
     def _run(self) -> None:
-        tick = 0
         while not self._stop_event.wait(self._tick_interval_seconds):
             state = self._repository.state_ref()
             if not state.initialized or state.paused or state.lifecycle != "running":
                 continue
-            tick += 1
+            state.activity_tick += 1
+            tick = state.activity_tick
             self._repository.append_event({
                 "type": "simulation_tick",
                 "at": time.time(),

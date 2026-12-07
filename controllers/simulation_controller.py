@@ -345,7 +345,7 @@ class SimulationController:
         # QIM3 evidence capture is an internal control-plane job. It is
         # intentionally expensive and must never make customer-facing SLO
         # telemetry look degraded.
-        customer_traffic = [item for item in recent_traffic if not item.get("forensic_capture")]
+        customer_traffic = [item for item in recent_traffic if not item.get("forensic_capture") and float(item.get("at", 0)) >= getattr(state.servers.get(item.get("server_id")), "metrics_since", 0)]
         # At start-up, dividing a few seconds of traffic by a fixed 60-second
         # window made the displayed RPS artificially close to zero.
         oldest_traffic_at = min((float(item.get("at", now)) for item in customer_traffic), default=now)
@@ -489,6 +489,8 @@ class SimulationController:
             + latency_health * 0.25
             + success_health * 0.10
         ), 1)
+        if not state.servers or state.lifecycle in {"idle", "ended"}:
+            health_score_pct = 0.0
         forensic_funnel = {
             "captured": len(state.leaks),
             "awaiting_capture": len(state.forensic_capture_pending_clients),
@@ -617,6 +619,13 @@ class SimulationController:
         )
 
     def reset_metrics(self) -> dict:
+        state = self._repository.state_ref()
+        for server in state.servers.values():
+            if server.process_mode == "http" and server.status != "offline":
+                self._http_client.configure(server, {"reset_metrics": True})
+            for field in ("requests_total", "simulated_requests_total", "http_requests_total", "errors_total", "simulated_errors_total", "http_errors_total", "queue_rejected", "cache_hits", "cache_misses"):
+                setattr(server, field, 0)
+            server.metrics_since = time.time()
         self._repository.reset_metrics()
         self._repository.append_event({"type": "metrics_reset", "at": time.time()})
         return self.status()
@@ -1253,6 +1262,7 @@ class SimulationController:
                 server.capacity_pressure = float(capacity.get("pressure", server.capacity_pressure))
                 server.slo_breached = bool(server.health_status in {"overloaded", "degraded", "offline"})
                 server.fault = status.get("fault", server.fault)
+                server.blacklist_digest = status.get("blacklist_digest")
                 server.last_error = None
             except Exception as exc:
                 server.status = "offline"
@@ -1320,6 +1330,7 @@ class SimulationController:
                 server.health_status = "offline"
                 server.last_error = str(exc)
                 raise RuntimeError(f"não foi possível configurar {server.server_id}: processo CDN indisponível") from exc
+        server.metrics_since = time.time()
         self.refresh_servers()
         self._configure_peers(state)
         self._repository.append_event({"type": "fault_injected", "at": time.time(), "server_id": server_id, "fault": normalized_fault, "reason": "laboratório local; nenhum serviço externo afetado"})

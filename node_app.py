@@ -8,6 +8,7 @@ import random
 import subprocess
 import threading
 import time
+import hashlib
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -72,6 +73,9 @@ class CDNNode:
 
     def configure(self, values: dict) -> dict:
         with self._lock:
+            if values.get("reset_metrics") is True:
+                self.repository.reset_metrics()
+                self.cache_hits = self.cache_misses = self.prefetch_requests = 0
             if "latency_factor" in values:
                 self.latency_factor = float(values["latency_factor"])
             if "capacity_tier" in values:
@@ -162,6 +166,7 @@ class CDNNode:
             "capacity": capacity,
             "load": self.repository.load(),
             "blacklist_size": len(self.repository.blacklist()),
+            "blacklist_digest": hashlib.sha256("\n".join(sorted(str(entry["client_id"]) for entry in self.repository.blacklist())).encode()).hexdigest(),
             "temporary_blacklist_size": self.repository.temporary_blacklist_size(),
             "cache_level": self.cache_level,
             "cache_hit_rate": self.cache_hit_rate,
@@ -437,16 +442,17 @@ class CDNNode:
         # therefore also removes stale entries left by a previous scenario;
         # accepting-only would leave local nodes permanently blocking clients
         # that the controller no longer considers banned.
-        self.repository.replace_blacklist([])
         accepted = []
+        validated = []
         rejected = []
-        for entry in entries[:500]:
+        for entry in entries:
             try:
-                result = self.accept_blacklist(entry, message={"message_id": f"reconcile-{entry.get('client_id')}-{entry.get('proof_signature')}", "message_type": "BLACKLIST_RECONCILIATION", "hops": 8})
-                if result.get("accepted"):
-                    accepted.append(entry.get("client_id"))
+                self._validate_entry(entry)
+                validated.append(entry)
+                accepted.append(entry.get("client_id"))
             except (ValueError, KeyError, TypeError) as exc:
                 rejected.append({"client_id": entry.get("client_id"), "error": str(exc)})
+        self.repository.replace_blacklist(validated)
         return {"accepted": accepted, "rejected": rejected, "server_id": self.server_id}
 
     def reconcile_quarantine(self, entries: list[dict]) -> dict:

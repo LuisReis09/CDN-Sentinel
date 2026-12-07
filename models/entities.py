@@ -64,6 +64,8 @@ class CDNServer:
     slo_breached: bool = False
     load: int = 0
     blacklist_size: int = 0
+    blacklist_digest: str | None = None
+    metrics_since: float = 0.0
     messages_received: int = 0
     process_id: int | None = None
     last_error: str | None = None
@@ -172,6 +174,9 @@ class VideoChunk:
 
 @dataclass
 class SimulationState:
+    activity_tick: int = 0
+    events_total: int = 0
+    management: Dict[str, Any] = field(default_factory=dict)
     initialized: bool = False
     paused: bool = False
     started_at: float | None = None

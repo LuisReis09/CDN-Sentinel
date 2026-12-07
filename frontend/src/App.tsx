@@ -1,27 +1,28 @@
 import {
-  Ban,
   CircleHelp,
   Fingerprint,
   History,
   LayoutDashboard,
   Menu,
   Radio,
+  ShieldAlert,
   Wifi,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Link, Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ManagementPage } from "./pages/ManagementPage";
 import { HistoryPage } from "./pages/HistoryPage";
-import { NetworkLabPage } from "./pages/NetworkLabPage";
-import { SecurityPage } from "./pages/SecurityPage";
 import { WatermarkPage } from "./pages/WatermarkPage";
+import { SecurityPage } from "./pages/SecurityPage";
 import { useDashboardData } from "./hooks/useDashboardData";
 
 export function App() {
   const data = useDashboardData();
+  const location = useLocation();
+  useEffect(() => setSidebarOpen(false), [location.pathname]);
   const storage = data.overview.status.storage;
   const storageLabel = storage
     ? storage.durable
@@ -71,13 +72,14 @@ export function App() {
         </div>
         <div className="sidebar-section">
           <p className="eyebrow">OPERATIONS</p>
-          <NavItem to="/" icon={LayoutDashboard} label="Command center" />
-          <NavItem to="/dashboard" icon={History} label="Simulation history" />
+          <NavItem to="/" icon={LayoutDashboard} label="Central de operações" />
+          <NavItem to="/dashboard" icon={History} label="Histórico de simulações" />
           <NavItem
             to="/watermark"
             icon={Fingerprint}
-            label="Watermark studio"
+            label="Laboratório de watermark"
           />
+          <NavItem to="/seguranca" icon={ShieldAlert} label="Investigação forense" />
         </div>
         <div className="sidebar-section">
           <p className="eyebrow">SIGNALS</p>
@@ -94,7 +96,7 @@ export function App() {
         <div className="sidebar-footer">
           <CircleHelp size={15} />
           <span>
-            API docs em <code>/docs</code>
+            <a href="/docs" target="_blank" rel="noreferrer">Documentação da API</a>
           </span>
         </div>
       </aside>
@@ -175,30 +177,14 @@ export function App() {
           />
           <Route path="/dashboard" element={<HistoryPage />} />
           <Route
-            path="/network-lab"
-            element={
-              <NetworkLabPage
-                overview={data.overview}
-                onRefresh={onRefresh}
-                onError={setNotice}
-              />
-            }
-          />
-          <Route
-            path="/security"
-            element={
-              <SecurityPage
-                overview={data.overview}
-                onRefresh={onRefresh}
-                onError={setNotice}
-              />
-            }
-          />
-          <Route
             path="/watermark"
             element={
               <WatermarkPage overview={data.overview} onError={setNotice} />
             }
+          />
+          <Route
+            path="/seguranca"
+            element={<SecurityPage overview={data.overview} onRefresh={onRefresh} onError={setNotice} />}
           />
           <Route path="/administracao" element={<Navigate to="/" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -226,7 +212,6 @@ function NavItem({
     >
       <Icon size={16} />
       <span>{label}</span>
-      {to === "/security" && <Ban size={13} className="nav-hint" />}
     </NavLink>
   );
 }

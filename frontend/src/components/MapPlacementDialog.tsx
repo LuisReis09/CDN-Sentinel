@@ -19,6 +19,11 @@ export function MapPlacementDialog({
   onClose,
   onSubmit,
 }: MapPlacementDialogProps) {
+  useEffect(() => {
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onClose(); };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [busy, onClose]);
   const [malicious, setMalicious] = useState(false);
 
   useEffect(() => setMalicious(false), [latitude, longitude, mode]);

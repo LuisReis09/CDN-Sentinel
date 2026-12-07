@@ -494,6 +494,11 @@ class MonitorService:
         self._last_results[server_id] = result
         state.scan_history.append(result)
         state.scan_history = state.scan_history[-500:]
+        if automatic and not candidates:
+            # Idle periodic sweeps stay in scan_history/_last_results; publishing
+            # them as events would evict forensic evidence from the bounded
+            # observability buffer (one sweep per server every tick).
+            return result
         self._repository.append_event({
             "type": "monitor_scan",
             "at": result["scanned_at"],

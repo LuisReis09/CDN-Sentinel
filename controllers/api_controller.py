@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import time
+import hashlib
 from typing import Any
 
 from models.entities import SimulationState
@@ -131,9 +132,9 @@ class ApiController:
         return result
 
     def resume(self) -> dict:
-        result = self.simulation_controller.resume()
         if self.management_engine:
             self.management_engine.pause(False)
+        result = self.simulation_controller.resume()
         tick_interval = result.get("configuration", {}).get("tick_interval_seconds", 1.25)
         snapshot = self.repository.snapshot_without_clients()
         self.monitor_service.start([server.to_dict() for server in snapshot.servers.values()], tick_interval)
@@ -145,6 +146,8 @@ class ApiController:
         self.leak_service.stop()
         self.client_activity_service.stop()
         self.monitor_service.stop()
+        if self.management_engine:
+            self.repository.state_ref().management = self.management_engine.snapshot()
         result = self.simulation_controller.end()
         if self.management_engine:
             self.management_engine.pause(True)
@@ -171,51 +174,14 @@ class ApiController:
         scenario = SCENARIOS[scenario_id]
         initial_clients = int(scenario["initial"]["clients"])
         current = self.repository.snapshot_without_clients()
-        if not current.initialized or current.lifecycle == "ended":
-            self.initialize({
-                "num_servers": 3,
-                "num_clients": initial_clients,
-                "demand_rps_per_client": 1.0,
-                "simulation_mode": "gamification",
-                "seed": int(payload.get("seed", 2026)),
-                "tick_interval_seconds": 1.25,
-                "malicious_probability": 0.25,
-            })
-        else:
-            # Scenario transitions are isolated experiments: freeze producers,
-            # clear run-scoped evidence/counters, then resize the same healthy
-            # topology and start fresh workers with the selected seed.
-            self.leak_service.stop()
-            self.client_activity_service.stop()
-            self.monitor_service.stop()
-            self.simulation_controller.reset_experiment_state()
-            current = self.repository.snapshot_without_clients()
-            # Starting a management scenario must also make the observed
-            # topology match its advertised conditions.  Do this as a live
-            # resize so switching modes does not needlessly restart healthy
-            # local node processes.
-            desired = {
-                "num_clients": initial_clients,
-                "demand_rps_per_client": 1.0,
-                "simulation_mode": "gamification",
-                "tick_interval_seconds": 1.25,
-                "malicious_probability": 0.25,
-            }
-            if int(current.config.get("num_servers", len(current.servers))) < 3:
-                desired["num_servers"] = 3
-            changes = {
-                key: value
-                for key, value in desired.items()
-                if current.config.get(key) != value
-            }
-            if changes:
-                self.update_simulation(changes)
-            self.simulation_controller.reseed_client_risk(int(payload.get("seed", 2026)), 0.25)
-            refreshed = self.repository.snapshot_without_clients()
-            tick_interval = refreshed.config.get("tick_interval_seconds", 1.25)
-            self.monitor_service.start([server.to_dict() for server in refreshed.servers.values()], tick_interval)
-            self.leak_service.start(tick_interval)
-            self.client_activity_service.start(tick_interval)
+        if current.initialized and current.lifecycle != "ended":
+            self.end()
+        self.initialize({
+            "num_servers": 3, "num_clients": initial_clients,
+            "demand_rps_per_client": 1.0, "simulation_mode": "gamification",
+            "seed": int(payload.get("seed", 2026)),
+            "tick_interval_seconds": 1.25, "malicious_probability": 0.25,
+        })
         return self.management_engine.reset(scenario_id, payload.get("seed"))
 
     def management_reset(self) -> dict:
@@ -323,7 +289,7 @@ class ApiController:
             }
             for client in self.repository.client_sample(
                 max(0, min(int(limit), 2_000)),
-                priority_ids=delivery_blocked | permanent_blacklist,
+                priority_ids=delivery_blocked | permanent_blacklist, include_history=False,
             )
         ]
 
@@ -333,7 +299,7 @@ class ApiController:
     def leak_summaries(self) -> list[dict]:
         fields = ("leak_id", "server_id", "origin_server_id", "platform", "platform_id", "platform_kind", "external_url", "created_at", "capture_started_at", "capture_completed_at", "capture_duration_ms", "processed", "analyzed", "attributed", "needs_reanalysis", "analysis_count", "analysis_max_attempts", "analysis_exhausted", "analysis_last_reason", "analysis_duration_ms", "last_analyzed_at", "next_analysis_at", "review_status", "forensic_state", "detected_at", "detected_by_server_id", "trace_id", "request_id", "error", "forensic_status", "forensic_source", "media_sha256", "investigated_media_sha256")
         summaries = []
-        for leak in self.repository.snapshot().leaks:
+        for leak in self.repository.snapshot_without_clients().leaks:
             summary = {key: leak.get(key) for key in fields if key in leak}
             if leak.get("attributed") and leak.get("attributed_client_id"):
                 summary["client_id"] = leak["attributed_client_id"]
@@ -341,10 +307,10 @@ class ApiController:
         return summaries
 
     def events(self) -> list[dict]:
-        return list(self.repository.snapshot().events)
+        return list(self.repository.snapshot_without_clients().events)
 
     def traffic(self) -> list[dict]:
-        return list(self.repository.snapshot().traffic)
+        return list(self.repository.snapshot_without_clients().traffic)
 
     def overview(self, client_limit: int = 2_000) -> dict:
         # Refresh the process facts first, then calculate service health from
@@ -355,6 +321,12 @@ class ApiController:
         state = self.repository.snapshot_without_clients()
         servers = [server.to_dict() for server in state.servers.values()]
         blacklist = [entry.to_dict() for entry in self.repository.blacklist_values()]
+        expected_digest = hashlib.sha256("\n".join(sorted(state.blacklist)).encode()).hexdigest()
+        for server in servers:
+            server["blacklist_synced"] = (
+                server.get("blacklist_digest") == expected_digest if server.get("process_mode") == "http"
+                else server.get("blacklist_size") == len(blacklist)
+            ) if server.get("status") != "offline" else None
         recent_events = state.events[-25:]
         message_events = [event for event in state.events if event.get("type") == "server_message"][-10:]
         seen_events: set[tuple] = set()

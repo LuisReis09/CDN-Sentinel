@@ -22,6 +22,7 @@ export interface ServerNode {
   capacity_tier?: string;
   load: number;
   blacklist_size: number;
+  blacklist_synced?: boolean | null;
   url: string;
   process_id: number | null;
   last_error: string | null;
@@ -201,6 +202,7 @@ export interface SimulationStatus {
     demand_rps_per_client?: number;
     slo_p95_ms?: number;
     slo_success_rate_pct?: number;
+    economic_day_seconds?: number;
     simulation_mode?: "orchestration" | "gamification";
   };
   servers_total: number;
@@ -337,6 +339,8 @@ export interface TelemetrySample {
 }
 
 export interface SimulationHistory {
+  management?: ManagementState;
+  events_total?: number;
   simulation_id: string;
   lifecycle: string;
   started_at: number | null;
@@ -565,6 +569,9 @@ export interface ManagementActionRecord {
 }
 
 export interface ManagementState {
+  result?: "won" | "lost" | null;
+  objective_progress?: Record<string, { value: number; target: number }>;
+  reference_price_usd?: number;
   simulation_id: string;
   scenario_id: string;
   seed: number;

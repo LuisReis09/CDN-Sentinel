@@ -75,7 +75,7 @@ export function SecurityPage({
           <p className="page-lead">
             Cada servidor possui seu próprio monitor. Um vazamento nasce em uma
             CDN, aparece numa plataforma externa simulada e vira uma investigação
-            pendente de revisão. A conta associada não é automaticamente bloqueada.
+            pendente de revisão. No simulador, evidência autenticada de vazamento pode bloquear automaticamente o cliente; uploads externos exigem revisão.
           </p>
         </div>
         <div className="header-signal">
@@ -110,7 +110,7 @@ export function SecurityPage({
                   </small>
                 </div>
                 <span className="propagation">
-                  {entry.propagated_to.length} nós sincronizados
+                  {entry.propagated_to.length} nós receberam a propagação (não comprova o estado atual)
                 </span>
               </div>
             ))}
@@ -216,6 +216,7 @@ export function SecurityPage({
             <code>SHA-256: {investigation.media_sha256}</code>
             <span>Conteúdo: {investigation.content_id ?? "não confirmado"} · sessão: {investigation.session_id ?? "não atribuída"}</span>
             <span>Correspondência do conteúdo: {investigation.content_match?.status ?? "não avaliada"}</span>
+            {investigation.claim && <span>Claim autenticado: cliente <strong>{String(investigation.claim.client_id ?? "—")}</strong> · nó emissor {String(investigation.claim.server_id ?? "—")} · watermark {investigation.watermark_id ?? "—"}</span>}
             {investigation.decision === "PENDING_REVIEW" && !reviewStatus && (
               <div className="watermark-sync-toolbar">
                 <button className="button button-secondary" type="button" onClick={() => void review("ACCEPT")}>Aceitar evidência</button>
@@ -234,7 +235,7 @@ export function SecurityPage({
             <p className="eyebrow">INDEPENDENT WATERMARK DETECTOR</p>
             <h2>Investigar imagem ou vídeo suspeito</h2>
             <p className="panel-subtitle">
-              A análise não precisa do original nem do token esperado. A marca visual é recuperada primeiro; a autenticação só é confirmada contra um claim registrado na CDN.
+              VALID confirma a associação criptográfica no registro. CANDIDATE indica um sinal visual sem atribuição confirmada; o Studio usa uma recuperação experimental adicional, indicada no resultado. A análise não precisa do original nem do token esperado. A marca visual é recuperada primeiro; a autenticação só é confirmada contra um claim registrado na CDN.
             </p>
           </div>
           <Fingerprint size={18} className="accent" />
@@ -247,12 +248,13 @@ export function SecurityPage({
           <div className={`watermark-detection-result watermark-detection-result--${detection.status.toLowerCase()}`}>
             <strong>{detection.status}</strong>
             <span>{detection.reason ?? detection.error ?? detection.verification ?? "Nenhuma evidência adicional."}</span>
-            {detection.marker && <code>marker: {detection.marker}</code>}
+            {detection.marker && <code>{detection.status === "VALID" ? "Marcador autenticado" : "Marcador candidato, sem atribuição confirmada"}: {detection.marker}</code>}
             {detection.claim && <code>{JSON.stringify(detection.claim)}</code>}
-            {typeof detection.confidence === "number" && <small>confiança do sinal: {(detection.confidence * 100).toFixed(1)}%</small>}
+            {typeof detection.confidence === "number" && <small>índice de correlação não calibrado (não é probabilidade de autoria): {(detection.confidence * 100).toFixed(1)}%</small>}
           </div>
         )}
       </section>
+      <section className="panel"><h2>Convergência observada da blacklist</h2>{overview.servers.map(server => <p key={server.server_id}>{server.server_id}: {server.blacklist_size}/{overview.blacklist.length} entradas · {server.blacklist_synced == null ? "sem confirmação" : server.blacklist_synced ? "sincronizado" : "divergente"}</p>)}<p>A lista preserva bloqueios de clientes removidos para impedir reutilização da identidade.</p></section>
       <ExternalLeakPanel
         leaks={overview.leaks}
         platforms={platforms}

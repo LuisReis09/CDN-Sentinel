@@ -128,7 +128,7 @@ export function MapView({
           tickIntervalSeconds={tickIntervalSeconds}
         />
         {serverLinks.map((line) => (
-          <Polyline
+          <Polyline interactive={false}
             key={`gossip-pair-${line.from}-${line.to}`}
             positions={line.positions}
             pathOptions={{
@@ -141,7 +141,7 @@ export function MapView({
           />
         ))}
         {messageLinks.map(({ event, index, positions }) => (
-          <Polyline
+          <Polyline interactive={false}
             key={`message-link-${event.message_id ?? event.at}-${index}`}
             positions={positions}
             pathOptions={{
@@ -154,7 +154,7 @@ export function MapView({
           />
         ))}
         {trafficLines.map(({ entry, positions }, index) => (
-          <Polyline
+          <Polyline interactive={false}
             key={`traffic-pair-${entry.at}-${index}`}
             positions={positions}
             pathOptions={{
@@ -291,17 +291,19 @@ function ClientMarker({
   client: Client;
   onSelect: () => void;
 }) {
-  const banned = Boolean(client.blacklist_permanent) || !client.active;
+  const banned = Boolean(client.blacklist_permanent);
+  const departed = !client.active && !banned;
   const quarantined = !banned && Boolean(client.forensic_quarantined);
   const dangerous = client.malicious && !banned;
   const state = banned
     ? "banned"
-    : quarantined
+    : departed ? "departed" : quarantined
     ? "quarantined"
     : dangerous
       ? "dangerous"
       : "active";
   const colors = {
+    departed: { color: "#89929c", fillColor: "#444c55" },
     active: { color: "#8fc8ff", fillColor: "#1763a1" },
     dangerous: { color: "#fff3a0", fillColor: "#e1b52e" },
     banned: { color: "#ff6177", fillColor: "#a52b47" },
@@ -321,13 +323,13 @@ function ClientMarker({
         <br />
         {banned
           ? "BLACKLIST"
-          : quarantined
+          : departed ? "cliente saiu (cancelamento)" : quarantined
           ? "QUARENTENA FORENSE TEMPORARIA"
           : dangerous
             ? "cliente perigoso"
             : "cliente ativo"}
         <br />
-        PID {client.process_id ?? "—"} · processo{" "}
+        {banned || quarantined ? "Entrega bloqueada · " : departed ? "Sem sessão ativa · " : ""} PID {client.process_id ?? "—"} · processo{" "}
         {client.process_status || "desconhecido"}
         <br />
         vídeos: {client.videos_consumed}
@@ -402,7 +404,7 @@ function CommunicationOverlay({
       {serverPackets.map(({ event, position }, index) => {
         const kind = communicationKind(event);
         return (
-          <Marker
+          <Marker interactive={false}
             key={`server-message-${event.message_id ?? event.at}-${index}`}
             position={position}
             icon={communicationIcon(kind)}
@@ -412,7 +414,7 @@ function CommunicationOverlay({
         );
       })}
       {clientPackets.map(({ entry, clientId, position }, index) => (
-        <Marker
+        <Marker interactive={false}
           key={`client-content-${entry.at}-${clientId}-${index}`}
           position={position}
           icon={communicationIcon("client_content", true)}

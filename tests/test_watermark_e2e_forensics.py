@@ -16,7 +16,14 @@ class WatermarkE2EForensicsTests(unittest.TestCase):
             "-t", "6", "-an", "-c:v", "libx264",
             "-preset", "veryfast", "-crf", "23", str(source),
         ], check=True, capture_output=True, timeout=60)
+        # The E2E must not read or append to a developer's Supabase project:
+        # empty Supabase variables keep `.env` from enabling the remote
+        # backend, and an isolated ledger keeps the HMAC event chain scoped to
+        # this run. Node subprocesses inherit both variables.
         env_updates = {
+            "SUPABASE_URL": "",
+            "SUPABASE_SECRET_KEY": "",
+            "CDN_WATERMARK_REGISTRY_PATH": str(Path(fixture.name) / "ledger.sqlite3"),
             "CDN_DATASET_ROOT": fixture.name,
             "CDN_REQUIRE_VIEWER_AUTH": "1",
             "CDN_VIEWER_SESSION_SECRET": "e2e-viewer-secret-with-high-entropy-2026",

@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from flask import Response, g, request, send_file, stream_with_context
+from flask import current_app, Response, g, request, send_file, stream_with_context
 from flask_restx import Namespace, Resource, fields
 from PIL import Image, UnidentifiedImageError
 
@@ -306,6 +306,14 @@ def register_api_routes(api, controller: ApiController) -> None:
             except RuntimeError as exc:
                 return {"error": str(exc)}, 409
 
+    @clients.route("/<string:client_id>")
+    class ClientDetailResource(Resource):
+        def get(self, client_id):
+            client = controller.repository.get_client(client_id)
+            if client is None:
+                return {"error": "Cliente não encontrado"}, 404
+            return client.to_dict()
+
     @clients.route("/<string:client_id>/feedback")
     @clients.param("client_id", "ID do cliente cadastrado")
     class ClientFeedbackResource(Resource):
@@ -508,7 +516,8 @@ def register_api_routes(api, controller: ApiController) -> None:
                 validate_uploaded_video(temporary_path)
                 return controller.detect_watermark_video(temporary_path)
             except (UnidentifiedImageError, OSError, ValueError, RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-                return {"status": "INCONCLUSIVE", "error": str(exc)}, 400
+                current_app.logger.exception("Falha ao processar mídia enviada")
+                return {"status": "INCONCLUSIVE", "error": "Não foi possível processar a mídia. Verifique o formato e a integridade do arquivo."}, 400
             finally:
                 if temporary_path and temporary_path.exists():
                     temporary_path.unlink()
@@ -576,7 +585,7 @@ def register_api_routes(api, controller: ApiController) -> None:
         @security.doc(description="Lista identificadores locais válidos para o Watermark Studio.")
         def get(self):
             """Expose only catalog IDs accepted by the forensic demonstration."""
-            catalog = list_video_examples()
+            catalog = [item for item in list_video_examples() if not item["video_id"].startswith("cdn_sentinel_demo")]
             query = str(request.args.get("query", "")).strip().casefold()[:100]
             if query:
                 catalog = [item for item in catalog if query in item["video_id"].casefold() or query in item.get("label", "").casefold()]
@@ -648,7 +657,8 @@ def register_api_routes(api, controller: ApiController) -> None:
                 body = request.form
                 return controller.investigate_video(temporary_path, source=body.get("source", "authorized-upload"), algorithm=body.get("algorithm", "auto")), 201
             except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-                return {"status": "INCONCLUSIVE", "error": str(exc)}, 400
+                current_app.logger.exception("Falha ao processar mídia enviada")
+                return {"status": "INCONCLUSIVE", "error": "Não foi possível processar a mídia. Verifique o formato e a integridade do arquivo."}, 400
             finally:
                 if temporary_path and temporary_path.exists():
                     temporary_path.unlink()
@@ -750,6 +760,14 @@ def register_api_routes(api, controller: ApiController) -> None:
             try:
                 return controller.management_apply_action(request.get_json(silent=True) or {}), 202
             except (ValueError, RuntimeError, KeyError) as exc:
+                return {"error": str(exc)}, 409
+
+    @management.route("/actions/preview")
+    class ManagementActionPreviewResource(Resource):
+        def post(self):
+            try:
+                return controller.management_engine.preview_action(request.get_json(silent=True) or {})
+            except (ValueError, RuntimeError, KeyError, TypeError) as exc:
                 return {"error": str(exc)}, 409
 
     @management.route("/scenarios")

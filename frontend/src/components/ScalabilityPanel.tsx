@@ -3,6 +3,8 @@ import type { SimulationStatus } from "../types";
 
 export function ScalabilityPanel({ status }: { status: SimulationStatus }) {
   const scale = status.scalability;
+  const measured = status.initialized && status.lifecycle !== "ended" && (scale.observed_rps ?? 0) > 0;
+  const number = (value: number) => value.toLocaleString("pt-BR", { maximumFractionDigits: 1 });
   const economics = scale.cost_model;
   const percent = Math.max(0, Math.round(scale.utilization * 100));
   const sloHealth = Math.max(0, Math.round(scale.health_score_pct ?? 0));
@@ -48,9 +50,9 @@ export function ScalabilityPanel({ status }: { status: SimulationStatus }) {
         <div>
           <Server size={14} />
           <span>
-            capacidade<strong>{scale.capacity_rps ?? scale.total_capacity} req/s</strong>
+            capacidade<strong>{number(scale.capacity_rps ?? scale.total_capacity)} req/s</strong>
             <small>
-              {scale.available_servers ?? scale.healthy_servers} nós disponíveis · demanda virtual {scale.demand_rps ?? 0} req/s
+              {scale.available_servers ?? scale.healthy_servers} nós disponíveis · demanda virtual {number(scale.demand_rps ?? 0)} req/s
             </small>
           </span>
         </div>
@@ -72,7 +74,7 @@ export function ScalabilityPanel({ status }: { status: SimulationStatus }) {
       </div>
       <div className="observed-metrics">
         <span>
-          observado: <b>{scale.observed_rps ?? 0} req/s</b>
+          observado: <b>{number(scale.observed_rps ?? 0)} req/s</b>
         </span>
         <span>
           p50/p99:{" "}
@@ -81,13 +83,13 @@ export function ScalabilityPanel({ status }: { status: SimulationStatus }) {
           </b>
         </span>
         <span>
-          janela: <b>{scale.metrics_window_seconds ?? 60}s</b>
+          janela: <b>{number(scale.metrics_window_seconds ?? 60)}s</b>
         </span>
         <span>
           erros: <b>{scale.observed_errors ?? 0}</b>
         </span>
         <span>
-          SLO: <b>{scale.slo_compliant === undefined ? "sem dados" : scale.slo_compliant ? "atendido" : "violado"}</b>
+          SLO: <b>{!measured || scale.slo_compliant === undefined ? "sem dados" : scale.slo_compliant ? "atendido" : "violado"}</b>
         </span>
         <span>
           saúde: <b>{scale.health_score_pct === undefined ? "sem dados" : `${Math.round(scale.health_score_pct)}%`}</b>
@@ -148,7 +150,7 @@ export function ScalabilityPanel({ status }: { status: SimulationStatus }) {
 }
 
 function formatUsd(value: number) {
-  return new Intl.NumberFormat("en-US", {
+  return new Intl.NumberFormat("pt-BR", {
     style: "currency",
     currency: "USD",
     maximumFractionDigits: 2,

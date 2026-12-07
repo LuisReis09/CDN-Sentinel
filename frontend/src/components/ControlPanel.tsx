@@ -6,7 +6,7 @@ import {
   SlidersHorizontal,
   Telescope,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { MonitorStatus, SimulationStatus } from "../types";
 
@@ -37,6 +37,7 @@ export function ControlPanel({
     monthly_server_cost_usd: config.monthly_server_cost_usd ?? 100,
     monthly_fixed_cost_usd: config.monthly_fixed_cost_usd ?? 150,
   });
+  const previousConfig = useRef(config);
   const [formSimulationId, setFormSimulationId] = useState(status.simulation_id);
   const [busy, setBusy] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -60,7 +61,20 @@ export function ControlPanel({
     // The first realtime snapshot arrives after the component mounted with
     // its demo defaults.  Synchronize exactly when a new simulation starts,
     // but never overwrite edits the operator is making to the current run.
-    if (!status.initialized || !status.simulation_id || status.simulation_id === formSimulationId) return;
+    if (!status.initialized || !status.simulation_id) return;
+    if (status.simulation_id === formSimulationId) {
+      const previous = previousConfig.current;
+      setForm(current => {
+        const next = { ...current };
+        for (const key of Object.keys(next) as Array<keyof typeof next>) {
+          if (current[key] === previous[key]) next[key] = Number(config[key] ?? current[key]);
+        }
+        return next;
+      });
+      previousConfig.current = config;
+      return;
+    }
+    previousConfig.current = config;
     setForm((current) => ({
       ...current,
       num_servers: config.num_servers > 0 ? config.num_servers : 4,
@@ -109,7 +123,7 @@ export function ControlPanel({
   async function initializeSimulation() {
     const errors = validateForm(form);
     setFieldErrors(errors);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(errors).length > 0) { onError(Object.values(errors).join(" ")); return; }
     setBusy(true);
     setInitProgress({
       in_progress: true,
@@ -144,6 +158,7 @@ export function ControlPanel({
   }
 
   async function endSimulation() {
+    if (!window.confirm("Encerrar e arquivar esta execução?")) return;
     setBusy(true);
     try {
       const result = await api.end();
@@ -175,7 +190,7 @@ export function ControlPanel({
   async function applyChanges() {
     const errors = validateForm(form);
     setFieldErrors(errors);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(errors).length > 0) { onError(Object.values(errors).join(" ")); return; }
     setBusy(true);
     try {
       await api.updateConfig({
@@ -243,7 +258,7 @@ export function ControlPanel({
           : status.lifecycle === "ended"
             ? "Simulação encerrada"
             : status.initialized
-              ? `Simulação ${status.lifecycle}`
+              ? `Simulação ${({ running: "em execução", stopping: "encerrando", idle: "ociosa", error: "com erro" } as Record<string, string>)[status.lifecycle] ?? status.lifecycle}`
               : "Aguardando inicialização"}
       </div>
       <div className="monitor-status">
@@ -271,12 +286,15 @@ export function ControlPanel({
           value={form.num_clients}
           integer
           min={1}
-          max={100000}
+          max={5000}
           error={fieldErrors.num_clients}
           onValueChange={(value) => update("num_clients", value)}
         />
         <NumericField
           label="Prob. malícia"
+          min={0}
+          max={1}
+          error={fieldErrors.malicious_probability}
           value={form.malicious_probability}
           onValueChange={(value) => update("malicious_probability", value)}
         />
@@ -284,7 +302,7 @@ export function ControlPanel({
           Intervalo do tick (s)
           <select value={form.tick_interval_seconds} onChange={(event) => update("tick_interval_seconds", Number(event.target.value))}>
             {![0.25, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4].includes(form.tick_interval_seconds) && (
-              <option value={form.tick_interval_seconds}>{form.tick_interval_seconds.toLocaleString("pt-BR")} s (valor atual)</option>
+              <option value={form.tick_interval_seconds}>{form.tick_interval_seconds.toLocaleString("pt-BR")} s</option>
             )}
             {[0.25, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4].map((seconds) => (
               <option key={seconds} value={seconds}>{seconds.toLocaleString("pt-BR")} s</option>
@@ -293,9 +311,7 @@ export function ControlPanel({
           {fieldErrors.tick_interval_seconds && <small className="field-error-message">{fieldErrors.tick_interval_seconds}</small>}
         </label>
         <small className="tick-hint">
-          Cada tick dispara um pulso real de atividade dos clientes, gestão e telemetria. Todos os clientes
-          permanecem ativos; assistir mídia pelo cliente continua sendo uma
-          requisição real e independente.
+          Cada tick avança atividade simulada e telemetria dos clientes elegíveis. Bloqueios, quarentenas e cancelamentos interrompem a atividade. A reprodução de mídia usa uma requisição HTTP independente.
         </small>
       </div>
       {initProgress.in_progress && (
@@ -438,8 +454,8 @@ function validateForm(form: {
   if (!Number.isInteger(form.num_servers) || form.num_servers < 1 || form.num_servers > 500) {
     errors.num_servers = "Use de 1 a 500 servidores.";
   }
-  if (!Number.isInteger(form.num_clients) || form.num_clients < 1 || form.num_clients > 100000) {
-    errors.num_clients = "Use de 1 a 100.000 clientes.";
+  if (!Number.isInteger(form.num_clients) || form.num_clients < 1 || form.num_clients > 5000) {
+    errors.num_clients = "Use de 1 a 5.000 clientes.";
   }
   if (!Number.isFinite(form.malicious_probability) || form.malicious_probability < 0 || form.malicious_probability > 1) {
     errors.malicious_probability = "Use um valor entre 0 e 1.";
