@@ -155,7 +155,7 @@ Em WSL/Linux: `make install` e `make dev`.
 ### Primeiros passos no console
 
 1. Em **Central de operações**, defina servidores, clientes e probabilidade de malícia e inicialize.
-2. Observe o mapa: clientes em quarentena ficam cinza; bloqueados, vermelhos.
+2. Observe o mapa: clientes normais ficam azuis, maliciosos identificados sem punição ficam amarelos, em quarentena temporária ficam laranjas e em blacklist definitiva ficam vermelhos.
 3. Use **Desligar** em um nó para ver o failover.
 4. Em **Laboratório de watermark**, acompanhe as etapas do claim à extração.
 5. Troque para **Gamificação** para jogar um cenário.

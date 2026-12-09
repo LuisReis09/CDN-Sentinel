@@ -128,35 +128,14 @@ class LeakService:
             selected = [candidates[(start + offset) % len(candidates)] for offset in range(worker_count)]
             eligible = []
             for client in selected:
-                # ``malicious`` is the experiment's probability draw.  Once
-                # selected, a simulated rogue client must publish one sample;
-                # otherwise three additional random gates can make a finite
-                # execution report no piracy at all.  The behavioral fields
-                # remain telemetry describing the profile, not a second
-                # source of truth for guilt.
-                behavior_score = (
-                    float(getattr(client, "piracy_intent_probability", 1.0) or 0.0)
-                    * float(getattr(client, "piracy_attempt_probability", 1.0) or 0.0)
-                    * float(getattr(client, "piracy_publish_probability", 1.0) or 0.0)
-                )
-                if self._on_quarantine:
-                    self._on_quarantine(client.client_id)
-                else:
-                    state.forensic_pending_clients.add(client.client_id)
-                    state.temporary_blacklist.setdefault(client.client_id, {
-                        "client_id": client.client_id,
-                        "issued_at": time.time(),
-                        "expires_at": time.time() + 120.0,
-                        "state": "ANALYZING",
-                    })
                 state.forensic_capture_pending_clients.add(client.client_id)
                 self._repository.append_event({
                     "type": "piracy_attempt",
                     "at": time.time(),
                     "client_id": client.client_id,
-                    "behavior_score": round(behavior_score, 4),
-                    "selection_reason": "client classified malicious by seeded experiment draw",
-                    "status": "quarantined",
+
+                    "selection_reason": "simulated external publication; attribution pending watermark inspection",
+                    "status": "published_for_inspection",
                 })
                 eligible.append(client)
         if not eligible:
@@ -235,8 +214,8 @@ class LeakService:
                 "analysis_count": 0,
                 "capture_completed_at": time.time(),
                 "capture_duration_ms": round((time.time() - capture_started_at) * 1000.0, 3),
-                "piracy_detection_probability": getattr(client, "piracy_detection_probability", 1.0),
             }
+            client.malicious = True
             self._repository.append_leak(leak)
             self._repository.append_event({
                 "type": "piracy_published",

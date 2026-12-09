@@ -292,22 +292,20 @@ function ClientMarker({
   onSelect: () => void;
 }) {
   const banned = Boolean(client.blacklist_permanent);
-  const departed = !client.active && !banned;
   const quarantined = !banned && Boolean(client.forensic_quarantined);
   const dangerous = client.malicious && !banned;
   const state = banned
     ? "banned"
-    : departed ? "departed" : quarantined
+    : quarantined
     ? "quarantined"
     : dangerous
       ? "dangerous"
       : "active";
   const colors = {
-    departed: { color: "#89929c", fillColor: "#444c55" },
     active: { color: "#8fc8ff", fillColor: "#1763a1" },
     dangerous: { color: "#fff3a0", fillColor: "#e1b52e" },
     banned: { color: "#ff6177", fillColor: "#a52b47" },
-    quarantined: { color: "#a5afba", fillColor: "#5b6672" },
+    quarantined: { color: "#ffad60", fillColor: "#e87922" },
   }[state];
   return (
     <CircleMarker
@@ -323,13 +321,13 @@ function ClientMarker({
         <br />
         {banned
           ? "BLACKLIST"
-          : departed ? "cliente saiu (cancelamento)" : quarantined
-          ? "QUARENTENA FORENSE TEMPORARIA"
+          : quarantined
+          ? "MALICIOSO EM QUARENTENA TEMPORÁRIA"
           : dangerous
-            ? "cliente perigoso"
+            ? "cliente malicioso sem punição"
             : "cliente ativo"}
         <br />
-        {banned || quarantined ? "Entrega bloqueada · " : departed ? "Sem sessão ativa · " : ""} PID {client.process_id ?? "—"} · processo{" "}
+        {banned || quarantined ? "Entrega bloqueada · " : ""} PID {client.process_id ?? "—"} · processo{" "}
         {client.process_status || "desconhecido"}
         <br />
         vídeos: {client.videos_consumed}
@@ -494,10 +492,10 @@ function MapLegends() {
         <section className="map-legend-card map-legend-card--clients">
           <strong>Clientes</strong>
           <div className="map-legend-grid">
-            <LegendItem symbol="client-active" label="regular" />
-            <LegendItem symbol="client-dangerous" label="suspeito" />
-            <LegendItem symbol="client-quarantined" label="em quarentena" />
-            <LegendItem symbol="client-banned" label="bloqueado" />
+            <LegendItem symbol="client-active" label="cliente normal" />
+            <LegendItem symbol="client-dangerous" label="cliente malicioso sem punição" />
+            <LegendItem symbol="client-quarantined" label="cliente malicioso em quarentena temporária" />
+            <LegendItem symbol="client-banned" label="blacklist definitiva" />
           </div>
         </section>
         <section className="map-legend-card map-legend-card--routes">

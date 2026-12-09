@@ -61,10 +61,6 @@ class TopologyService:
                 next_activity_tick=rng.randint(0, 2),
                 timezone_offset_hours=int(round(city.longitude / 15.0)),
                 content_affinity=round(rng.uniform(0.7, 1.35), 3),
-                piracy_intent_probability=round(rng.uniform(0.35, 0.95), 3) if malicious else 0.0,
-                piracy_attempt_probability=round(rng.uniform(0.25, 0.8), 3) if malicious else 0.0,
-                piracy_publish_probability=round(rng.uniform(0.3, 0.9), 3) if malicious else 0.0,
-                piracy_detection_probability=round(rng.uniform(0.8, 1.0), 3) if malicious else 0.0,
             )
         return servers, clients
 

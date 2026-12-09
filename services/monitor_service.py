@@ -285,25 +285,8 @@ class MonitorService:
             leak.get("content_id"),
         )):
             return True
-        probability = float(leak.get("piracy_detection_probability", 1.0) or 0.0)
-        probability = max(0.0, min(1.0, probability))
-        if probability >= 1.0:
-            return True
-        sample = random.Random(
-            f"{state.config.get('seed', 2026)}:{leak.get('leak_id')}:{leak.get('analysis_count', 0)}"
-        ).random()
-        if sample <= probability:
-            return True
-        self._repository.append_event({
-            "type": "piracy_detection_deferred",
-            "at": time.time(),
-            "leak_id": leak.get("leak_id"),
-            "client_id": leak.get("client_id"),
-            "detection_probability": probability,
-            "attempt": leak.get("analysis_count", 0),
-            "reason": "monitor probabilistic scheduling; no forensic verdict yet",
-        })
-        return False
+        # Every discovered platform item reaches watermark inspection.
+        return True
 
     def _scan(self, server_id: str, automatic: bool) -> Dict[str, Any]:
         state = self._repository.state_ref()
@@ -323,6 +306,9 @@ class MonitorService:
             analysis_started = time.time()
             leak["last_analyzed_at"] = analysis_started
             leak["forensic_state"] = "processing"
+            suspect_id = str(leak.get("client_id") or "")
+            if suspect_id and self._blacklist_service:
+                self._blacklist_service.quarantine(suspect_id)
             try:
                 if not self._detection_pass(state, leak):
                     exhausted = self._mark_inconclusive(
@@ -418,7 +404,6 @@ class MonitorService:
                             or (expected_watermark_id and claim_watermark_id != expected_watermark_id)
                             or (expected_algorithm and claim_algorithm != expected_algorithm)
                             or bound_client is None
-                            or not bound_client.malicious
                         ):
                             reason = "vínculo forense rejeitado: claim não corresponde ao cliente malicioso capturado"
                             leak["forensic_status"] = "INCONCLUSIVE"
@@ -463,6 +448,8 @@ class MonitorService:
                 leak["forensic_state"] = "confirmed"
                 leak["analysis_duration_ms"] = round((time.time() - analysis_started) * 1000.0, 3)
                 leak["attributed_client_id"] = claim["client_id"]
+                if str(claim["client_id"]) in state.clients:
+                    state.clients[str(claim["client_id"])].malicious = True
                 state.forensic_pending_clients.discard(str(claim["client_id"]))
                 leak["needs_reanalysis"] = False
                 leak["review_status"] = "PENDING_REVIEW"

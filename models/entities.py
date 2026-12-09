@@ -32,10 +32,6 @@ class Client:
     next_activity_tick: int = 0
     timezone_offset_hours: int = 0
     content_affinity: float = 1.0
-    piracy_intent_probability: float = 1.0
-    piracy_attempt_probability: float = 1.0
-    piracy_publish_probability: float = 1.0
-    piracy_detection_probability: float = 1.0
     requests_generated: int = 0
 
     def to_dict(self) -> Dict[str, Any]:

@@ -11,7 +11,7 @@ O modo **não é decorativo**: ele roda sobre a mesma simulação do modo de orq
 - Um **dia simulado** dura `economic_day_seconds` (2,5 s por padrão). A cada dia, o `ManagementEngine` aplica as ações cujo prazo venceu, recalcula métricas e avalia o objetivo.
 - Ações têm **investimento inicial**, **custo mensal recorrente**, **prazo de implantação** (dias até fazer efeito) e **cooldown** (dias até poder repetir). Uma ação pendente do mesmo tipo bloqueia nova submissão.
 - A **pré-visualização** (`POST /api/management/actions/preview`) calcula no backend o custo real antes da confirmação.
-- A simulação usa `malicious_probability = 0,25`: o pipeline de pirataria continua rodando, e clientes maliciosos não contam como pagantes.
+- `malicious_probability` define a parcela da população marcada como maliciosa ao criar uma simulação. Essa marca orienta apenas a geração dos incidentes simulados; quarentena e blacklist dependem exclusivamente da validação forense do algoritmo.
 
 ## Ações
 

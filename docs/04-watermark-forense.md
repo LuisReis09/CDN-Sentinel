@@ -84,7 +84,8 @@ flowchart TB
   q --> det["Detecção cega QIM3<br/>sem original, sem suspeito informado<br/>agrega bits de vários quadros"]
   det --> sync{"Sincronismo ≥ 5/8?"}
   sync -- não --> nf["NOT_FOUND"]
-  sync -- sim --> strong{"Sincronismo ≥ 7, correlação ≥ 0,15<br/>e ECC decodifica?"}
+  sync -- sim --> q2["Quarentena temporária do possível cliente"]
+  q2 --> strong{"Sincronismo ≥ 7, correlação ≥ 0,15<br/>e ECC decodifica?"}
   strong -- não --> inc["INCONCLUSIVE"]
   strong -- sim --> look["Busca exata do marcador no ledger"]
   look -- ausente --> cand["CANDIDATE<br/>(sinal sem claim)"]
@@ -92,7 +93,7 @@ flowchart TB
   ver -- falha --> err["ERROR / rejeitado"]
   ver -- ok --> bind["Confere vínculos<br/>SHA-256 da mídia, cliente, nó, conteúdo,<br/>watermark_id, algoritmo"]
   bind -- divergente --> rb["REJECTED_BINDING<br/>libera quarentena"]
-  bind -- ok --> valid["VALID / PENDING_REVIEW"]
+  bind -- ok --> valid["VALIDADO PELO ALGORITMO"]
   valid --> bl["BlacklistService.report(token)<br/>blacklist permanente + gossip BLACKLIST_ALERT"]
   inc --> retry{"Tentativas < 4?"}
   nf --> retry
@@ -109,7 +110,7 @@ flowchart TB
 
 ### Origem dos vazamentos
 
-- **Simulados:** `LeakService` sorteia clientes maliciosos (com semente, probabilidade `malicious_probability`), coloca o cliente em quarentena, pede ao nó uma entrega real marcada com a flag `forensic_capture` (excluída das métricas de SLO), salva o arquivo em `data/runtime/leaks/leak-*.mp4` e registra o vazamento com `media_sha256`, nó de origem, conteúdo, `watermark_id` e algoritmo. As plataformas de destino são nomes fictícios (`MirrorFlix`, `StreamBox`, `Torrent Index`).
+- **Simulados:** `LeakService` simula a publicação externa de uma entrega capturada sem classificar previamente o cliente: pede ao nó uma entrega real marcada com a flag `forensic_capture` (excluída das métricas de SLO), salva o arquivo em `data/runtime/leaks/leak-*.mp4` e registra o vazamento com `media_sha256`, nó de origem, conteúdo, `watermark_id` e algoritmo. O monitor inspeciona a mídia e inicia a quarentena temporária apenas ao identificar um possível vínculo de watermark. As plataformas de destino são nomes fictícios (`MirrorFlix`, `StreamBox`, `Torrent Index`).
 - **Externos:** o operador envia um arquivo em `POST /api/monitor/investigations` (multipart, campo `file`). O arquivo é analisado pelos bytes; nenhum cliente esperado é informado.
 
 ### Recuperação

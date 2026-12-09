@@ -168,9 +168,7 @@ def main() -> int:
         wait_for(f"{base}/api/control/simulation/status", 60)
         init = requests.post(f"{base}/api/control/simulation/init", json={
             "num_servers": args.servers,
-            "num_clients": args.clients,
-            "malicious_probability": 0.0,
-            "demand_rps_per_client": 0.0,
+            "num_clients": args.clients,            "demand_rps_per_client": 0.0,
             "tick_interval_seconds": 4,
             "node_tier": args.tier,
             "base_node_port": node_port,

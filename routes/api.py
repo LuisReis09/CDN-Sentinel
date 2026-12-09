@@ -63,8 +63,8 @@ def register_api_routes(api, controller: ApiController) -> None:
         "SimulationInit",
         {
             "num_servers": fields.Integer(description="Quantidade de nós CDN (1-500)", default=3, min=1, max=500),
+            "malicious_probability": fields.Float(description="Probabilidade de clientes maliciosos na população inicial (0-1)", default=0.25, min=0, max=1),
             "num_clients": fields.Integer(description="Quantidade de clientes (1-100000)", default=10, min=1, max=100000),
-            "malicious_probability": fields.Float(description="Probabilidade de cliente malicioso (0-1)", default=0.25, min=0, max=1),
             "latency_factor": fields.Float(description="Multiplicador da latência geográfica", default=1.0, min=0, max=20),
             "base_node_port": fields.Integer(description="Primeira porta dedicada aos nós", default=5101, min=1024, max=64000),
             "secret_key": fields.String(description="Chave HMAC da CDN", required=False),
@@ -86,7 +86,6 @@ def register_api_routes(api, controller: ApiController) -> None:
         {
             "num_servers": fields.Integer(description="Alteração estrutural: recria os nós", min=1, max=500),
             "num_clients": fields.Integer(description="Alteração estrutural: recria os clientes", min=1, max=100000),
-            "malicious_probability": fields.Float(description="Nova probabilidade de clientes maliciosos", min=0, max=1),
             "latency_factor": fields.Float(description="Novo multiplicador de latência", min=0, max=20),
             "base_node_port": fields.Integer(description="Nova porta inicial", min=1024, max=64000),
             "base_client_port": fields.Integer(description="Nova base dos processos de cliente", min=1024, max=64000),

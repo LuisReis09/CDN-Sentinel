@@ -42,7 +42,7 @@ flowchart TB
 | Parâmetro | Padrão | Significado |
 |---|---|---|
 | `num_servers` / `num_clients` | 3 / 10 | Tamanho da simulação (máx. 500 / 5.000). |
-| `malicious_probability` | 0,25 | Probabilidade de um cliente ser sorteado como malicioso. |
+| `malicious_probability` | 0,25 | Sorteio da população inicial na criação; não participa da decisão forense de quarentena ou blacklist. |
 | `seed` | 2026 | Semente de topologia, maliciosos e cenários. |
 | `tick_interval_seconds` | 1,25 | Intervalo dos workers. |
 | `base_node_port` | 5101 | Primeira porta dos nós. |

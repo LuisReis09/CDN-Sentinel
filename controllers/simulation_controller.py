@@ -215,23 +215,17 @@ class SimulationController:
                 client_id = f"client-{sequence:04d}"
             city = cities[(sequence + len(state.servers) + config.seed) % len(cities)]
             latitude, longitude = city_with_jitter(rng, city)
-            malicious = rng.random() < config.malicious_probability
             client = Client(
                 client_id=client_id,
                 latitude=latitude,
                 longitude=longitude,
                 city=city.name,
-                malicious=malicious,
                 activity_rate_rps=round(max(0.03, config.demand_rps_per_client * rng.uniform(0.35, 1.8)), 4),
                 session_probability=round(rng.uniform(0.55, 0.98), 3),
                 watch_interval_ticks=round(rng.uniform(0.5, 3.5), 2),
                 next_activity_tick=rng.randint(0, 2),
                 timezone_offset_hours=int(round(city.longitude / 15.0)),
                 content_affinity=round(rng.uniform(0.7, 1.35), 3),
-                piracy_intent_probability=round(rng.uniform(0.35, 0.95), 3) if malicious else 0.0,
-                piracy_attempt_probability=round(rng.uniform(0.25, 0.8), 3) if malicious else 0.0,
-                piracy_publish_probability=round(rng.uniform(0.3, 0.9), 3) if malicious else 0.0,
-                piracy_detection_probability=round(rng.uniform(0.8, 1.0), 3) if malicious else 0.0,
             )
             self._repository.add_client(client)
             self._start_client(client, len(state.clients) - 1)
@@ -679,27 +673,6 @@ class SimulationController:
         })
         return self.status()
 
-    def reseed_client_risk(self, seed: int, malicious_probability: float) -> int:
-        """Assign observable risk for a new seeded scenario, before workers resume."""
-        state = self._repository.state_ref()
-        rng = random.Random(int(seed) ^ 0xC0D5)
-        count = 0
-        for client in sorted(state.clients.values(), key=lambda item: item.client_id):
-            client.malicious = rng.random() < malicious_probability
-            if client.malicious:
-                count += 1
-                client.piracy_intent_probability = round(rng.uniform(0.35, 0.95), 3)
-                client.piracy_attempt_probability = round(rng.uniform(0.25, 0.8), 3)
-                client.piracy_publish_probability = round(rng.uniform(0.3, 0.9), 3)
-                client.piracy_detection_probability = round(rng.uniform(0.8, 1.0), 3)
-            else:
-                client.piracy_intent_probability = 0.0
-                client.piracy_attempt_probability = 0.0
-                client.piracy_publish_probability = 0.0
-                client.piracy_detection_probability = 0.0
-        self._repository.append_event({"type": "scenario_risk_seeded", "at": time.time(), "seed": int(seed), "malicious_clients": count})
-        return count
-
     def end(self, reason: str = "operator") -> dict:
         state = self._repository.state_ref()
         if not state.initialized:
@@ -794,16 +767,6 @@ class SimulationController:
         config = SimulationConfig.from_payload({**state.config, "num_clients": target, "secret_key": self._secret_key})
         self._resize_clients(target, config)
         added_ids = sorted(set(state.clients) - before)
-        for client_id in added_ids:
-            client = state.clients.get(client_id)
-            if client:
-                # Advertising creates paying viewers; a later organic profile
-                # or explicit operator action may still mark a client rogue.
-                client.malicious = False
-                client.piracy_intent_probability = 0.0
-                client.piracy_attempt_probability = 0.0
-                client.piracy_publish_probability = 0.0
-                client.piracy_detection_probability = 0.0
         state.config.update(config.to_dict())
         self._repository.update_config({"num_clients": len(state.clients)})
         self._repository.append_event({

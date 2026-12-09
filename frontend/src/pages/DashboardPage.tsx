@@ -348,7 +348,7 @@ function NodeHealthPanel({
             <span className="node-health-stat">
               <b>{server.blacklist_size} · {server.blacklist_synced == null ? "sem confirmação" : server.blacklist_synced ? "sincronizado" : "divergente"}</b>
               <small>blacklist local</small>
-              <small>{server.cache_hits ?? 0} hits · {server.cache_misses ?? 0} misses</small>
+              {/* <small>{server.cache_hits ?? 0} hits · {server.cache_misses ?? 0} misses</small> */}
             </span>
             <button type="button" className={`node-power-button ${server.fault?.offline ? "is-off" : ""}`} title={JSON.stringify(server.fault ?? {}) + " · " + (server.fault?.offline ? "Reativar nó CDN" : "Desativar nó CDN")} aria-label={server.fault?.offline ? `Reativar ${server.server_id}` : `Desativar ${server.server_id}`} disabled={disabled || powerBusy === server.server_id} onClick={() => onTogglePower(server)}><Power size={15} /><span>{server.fault?.offline ? "Ligar" : "Desligar"}</span></button>
           </div>
