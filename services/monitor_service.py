@@ -307,7 +307,7 @@ class MonitorService:
             leak["last_analyzed_at"] = analysis_started
             leak["forensic_state"] = "processing"
             suspect_id = str(leak.get("client_id") or "")
-            if suspect_id and self._blacklist_service:
+            if suspect_id in state.clients and self._blacklist_service:
                 self._blacklist_service.quarantine(suspect_id)
             try:
                 if not self._detection_pass(state, leak):
@@ -404,6 +404,7 @@ class MonitorService:
                             or (expected_watermark_id and claim_watermark_id != expected_watermark_id)
                             or (expected_algorithm and claim_algorithm != expected_algorithm)
                             or bound_client is None
+                            or not bound_client.malicious
                         ):
                             reason = "vínculo forense rejeitado: claim não corresponde ao cliente malicioso capturado"
                             leak["forensic_status"] = "INCONCLUSIVE"

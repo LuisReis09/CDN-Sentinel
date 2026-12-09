@@ -128,14 +128,24 @@ class LeakService:
             selected = [candidates[(start + offset) % len(candidates)] for offset in range(worker_count)]
             eligible = []
             for client in selected:
+                if self._on_quarantine:
+                    self._on_quarantine(client.client_id)
+                else:
+                    now = time.time()
+                    state.forensic_pending_clients.add(client.client_id)
+                    state.temporary_blacklist.setdefault(client.client_id, {
+                        "client_id": client.client_id,
+                        "issued_at": now,
+                        "expires_at": now + 120.0,
+                        "state": "ANALYZING",
+                    })
                 state.forensic_capture_pending_clients.add(client.client_id)
                 self._repository.append_event({
                     "type": "piracy_attempt",
                     "at": time.time(),
                     "client_id": client.client_id,
-
-                    "selection_reason": "simulated external publication; attribution pending watermark inspection",
-                    "status": "published_for_inspection",
+                    "selection_reason": "client classified malicious by seeded experiment draw",
+                    "status": "quarantined",
                 })
                 eligible.append(client)
         if not eligible:

@@ -396,33 +396,11 @@ class ApiController:
         if not self.forensic_investigation_service:
             raise RuntimeError("serviço de investigação forense não configurado")
         result = self.forensic_investigation_service.investigate_video(path, source=source, algorithm=algorithm)
-        claim = result.get("claim") or {}
-        if result.get("decision") == "PENDING_REVIEW" and claim:
-            # The forensic algorithm has authenticated the watermark and
-            # matched the leaked media to its claimed content. This is the
-            # verdict; human review is not a prerequisite for enforcement.
-            token = self.watermark_service.registered_token_for_marker(
-                (result.get("evidence") or {}).get("marker")
-            )
-            if token:
-                client_id = str(claim.get("client_id") or "")
-                self.monitor_service.quarantine_client(client_id)
-                entry = self.monitor_service._blacklist_service.report(
-                    token,
-                    reason="vazamento externo autenticado por watermark e correspondência de conteúdo",
-                    detected_by_server_id="external-monitor",
-                    trace_id="",
-                )
-                state = self.repository.state_ref()
-                if client_id in state.clients:
-                    state.clients[client_id].malicious = True
-                self.monitor_service.release_quarantine(client_id, "algorithmic proof installed permanent blacklist")
-                result.update({
-                    "decision": "CONFIRMED_LEAK",
-                    "administrative_action": "AUTOMATIC_BLACKLIST",
-                    "blacklist_changed": True,
-                    "blacklist": entry.to_dict(),
-                })
+        if result.get("decision") == "PENDING_REVIEW":
+            # Uploaded evidence is reviewed as a separate administrative process.
+            # Automatic enforcement is reserved for immutable simulator captures.
+            result["administrative_action"] = "NO_AUTOMATIC_BLACKLIST"
+            result["blacklist_changed"] = False
         return result
 
     def review_investigation(self, investigation_id: str, payload: dict, reviewer: str) -> dict:
