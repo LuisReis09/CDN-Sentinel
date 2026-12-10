@@ -8,7 +8,7 @@ A especificação do projeto exige declarar quais ferramentas de IA foram usadas
 |---|---|---|
 | ChatGPT (OpenAI) | Concepção | Análise dos requisitos, pesquisa de estratégias de segurança e de orquestração, redação de prompts |
 | Codex (OpenAI) | Implementação (nov. 2026; ex.: branch `codex/forensic-watermark-finalization`) | Código do watermark e da simulação, refatorações, testes, CI, documentação técnica e benchmarks |
-| Claude Code (Anthropic) | Validação final (06/12/2026) | Auditoria do código, correções pontuais, consolidação da documentação, slides e roteiros |
+| Claude Code (Anthropic) | Validação final (06/12/2026 e 10/12/2026) | Auditoria do código, correções pontuais, consolidação da documentação, slides e roteiros; na rodada de 10/12, testes de jogo e E2E da interface, correções da gamificação e o PDF da Entrega III |
 
 ## 2. ChatGPT
 
@@ -88,6 +88,12 @@ Os testes rodaram com o Supabase desativado para não gravar no projeto real.
   - não houve renderização do PPTX pelo PowerPoint ou pelo LibreOffice (a instalação foi bloqueada), então o PDF é gerado a partir da mesma especificação dos slides;
   - nenhum dado foi escrito no Supabase real;
   - nenhum commit ou push foi feito pela ferramenta.
+
+**Rodada de 10/12/2026 (preparação da entrega final)**
+
+- *Como foi orientado:* testar, verificar e corrigir sem quebrar nada nem adicionar o desnecessário; garantir que os modos de gamificação reflitam a jogabilidade e que a vitória avise o jogador e leve ao histórico; atualizar a documentação e produzir o PDF da Entrega III.
+- *O que fez:* jogou cada cenário de ponta a ponta pela API e dirigiu o console no Chrome com Playwright (roteiro fora do repositório). Corrigiu o contador cumulativo de rejeições lido como diário, deu ao pico regional uma concentração geográfica real, fez a explosão de catálogo afetar o P95, implementou o desfecho da vitória no console e removeu imports não usados. Acrescentou 5 testes (127 no total).
+- *Avaliação:* as correções foram confirmadas por testes e por partidas jogadas (pico regional: derrota sem ações, vitória com a ação adequada). Não executou o Docker Compose (daemon parado) nem fez commit ou push.
 
 ## 5. Regras que a equipe adotou
 

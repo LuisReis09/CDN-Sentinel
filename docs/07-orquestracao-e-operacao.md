@@ -156,4 +156,5 @@ Cores do mapa: nós saudáveis em verde; clientes em quarentena em cinza; blackl
 | `FALLBACK LOCAL` no cabeçalho | Supabase não configurado ou credencial rejeitada | Ver `storage.reason` no status. |
 | `review` retorna "integridade da trilha forense inválida" | Cadeia de eventos no banco bifurcada por escritas concorrentes antigas | Usar outro `CDN_SECRET_KEY` (nova cadeia) ou limpar `cdn_forensic_events` da chave afetada. |
 | Porta em uso ao iniciar a simulação | Outra simulação ou teste usando a mesma faixa | Trocar `base_node_port`. |
+| Console mostra comportamento antigo depois de atualizar o código | Um `python app.py` anterior continua aberto; no Windows dois processos podem escutar a porta 5000 e o antigo responde | Encerrar o backend antigo (e seus processos `node_app.py`) antes de iniciar outro; conferir com `netstat -ano \| findstr :5000`. |
 | Entregas lentas no Docker Desktop com o dataset montado | Varredura do dataset em bind mount | Corrigido nesta versão (varredura sem `stat` por arquivo); manter o dataset sem arquivos extras. |

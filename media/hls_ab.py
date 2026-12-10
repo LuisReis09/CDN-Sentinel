@@ -15,7 +15,6 @@ import os
 import subprocess
 import tempfile
 import threading
-import time
 import uuid
 from pathlib import Path
 

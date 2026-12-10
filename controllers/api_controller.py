@@ -3,9 +3,7 @@ from __future__ import annotations
 import base64
 import time
 import hashlib
-from typing import Any
 
-from models.entities import SimulationState
 from repositories.in_memory import SimulationRepository
 from services.leak_service import LeakService
 from services.monitor_service import MonitorService

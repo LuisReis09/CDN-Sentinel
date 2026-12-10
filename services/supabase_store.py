@@ -7,7 +7,6 @@ SQL editor; the REST API is used only after those tables exist.
 
 from __future__ import annotations
 
-import json
 import os
 import time
 from dataclasses import asdict, is_dataclass

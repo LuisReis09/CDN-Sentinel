@@ -47,7 +47,7 @@ A especificação pede pelo menos 3 padrões. Situação de cada um: **aplicado*
 | C4 níveis 1 e 2 (no mínimo) | Atendido (níveis 1, 2 e 3) | [02](02-arquitetura.md) |
 | ADRs completos | Atendido (12 ADRs com alternativas e consequências) | [06](06-decisoes-arquiteturais.md) |
 | Trade-offs documentados com justificativas | Atendido | [06](06-decisoes-arquiteturais.md), [10](10-limitacoes-e-trabalhos-futuros.md) |
-| Código funcional com testes | Atendido (122 testes aprovados no host e no contêiner) | [09](09-testes-e-resultados.md) |
+| Código funcional com testes | Atendido (127 testes aprovados no host em 10/12/2026; 122 no host e no contêiner em 06/12/2026; E2E da interface no navegador) | [09](09-testes-e-resultados.md) |
 | Docker Compose para execução local | Atendido | `docker-compose.yml`, [07](07-orquestracao-e-operacao.md) |
 | CI básico | Atendido no repositório; não executado no GitHub para esta versão | `.github/workflows/ci.yml` |
 | Plano e resultados de testes: integração | Atendido | [09 § 1–3](09-testes-e-resultados.md) |

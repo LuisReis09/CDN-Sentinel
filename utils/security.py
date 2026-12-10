@@ -5,7 +5,6 @@ import binascii
 import hashlib
 import hmac
 import json
-import re
 from typing import Any, Dict
 
 from cryptography.exceptions import InvalidTag

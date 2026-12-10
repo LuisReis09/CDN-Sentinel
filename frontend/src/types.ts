@@ -631,6 +631,7 @@ export interface ManagementState {
   metadata_query_rps: number;
   metadata_lookup_ms: number;
   metadata_staleness_ms: number;
+  metadata_latency_penalty_ms?: number;
   feedback_score: number;
   feedback_count: number;
   feedback_latency_avg_ms: number;

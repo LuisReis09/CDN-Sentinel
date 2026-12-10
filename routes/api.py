@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from flask import current_app, Response, g, request, send_file, stream_with_context
-from flask_restx import Namespace, Resource, fields
+from flask_restx import Resource, fields
 from PIL import Image, UnidentifiedImageError
 
 from controllers.api_controller import ApiController

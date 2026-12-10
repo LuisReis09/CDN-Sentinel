@@ -1,14 +1,12 @@
 import { EconomyCharts } from "../components/EconomyCharts";
 import {
   Activity,
-  ArrowUpRight,
   Banknote,
-  BarChart3,
   Gauge,
   GitBranch,
   Power,
-  ShieldCheck,
   Sparkles,
+  Trophy,
   Users,
   X,
 } from "lucide-react";
@@ -58,6 +56,7 @@ export function ManagementPage({
   const [powerBusy, setPowerBusy] = useState(false);
   const [actionPickingLocation, setActionPickingLocation] = useState(false);
   const [selectedEntity, setSelectedEntity] = useState<{ kind: "server" | "client"; id: string } | null>(null);
+  const [victory, setVictory] = useState<{ simulationId: string; archived: boolean } | null>(null);
   const navigate = useNavigate();
 
   async function loadManagement() {
@@ -161,6 +160,31 @@ export function ManagementPage({
     } finally {
       setBusy(false);
     }
+  }
+
+  // Victory: tell the player, archive the run and open its history entry.
+  useEffect(() => {
+    const simulationId = management?.simulation_id;
+    if (management?.result !== "won" || !simulationId || victory?.simulationId === simulationId) return;
+    if (overview.status.lifecycle === "ended") return;
+    setVictory({ simulationId, archived: false });
+    api.end()
+      .then(async () => {
+        setVictory({ simulationId, archived: true });
+        await onRefresh();
+      })
+      .catch((cause) => onError(cause instanceof Error ? cause.message : "Falha ao arquivar a partida"));
+  }, [management?.result, management?.simulation_id, overview.status.lifecycle]);
+
+  useEffect(() => {
+    if (!victory?.archived) return;
+    const timer = window.setTimeout(() => goToVictoryHistory(), 6000);
+    return () => window.clearTimeout(timer);
+  }, [victory?.archived]);
+
+  function goToVictoryHistory() {
+    if (!victory) return;
+    navigate(`/dashboard?simulation_id=${encodeURIComponent(victory.simulationId)}`);
   }
 
   async function confirmAction() {
@@ -291,12 +315,6 @@ export function ManagementPage({
 
       {!showInitialConditions && <>
       {state?.alerts.map((alert, index) => <p className="panel" role="alert" key={index}>{alert.message}</p>)}
-      <section className="panel">
-        <h2>{state?.result ? (state.result === "won" ? "Objetivo alcançado" : "Partida encerrada: metas não atingidas") : "Progresso da partida"}</h2>
-        <p>Margem: {state?.monthly_margin_pct ?? 0}% / {String(state?.objective?.margin_pct ?? 0)}% · Dia {state?.day ?? 0}/{String(state?.objective?.days ?? 30)} · SLA {state?.sla_compliance_pct ?? 0}% / {String(state?.objective?.sla_pct ?? 99)}% · Satisfação {satisfaction.toFixed(1)}% / {String(state?.objective?.satisfaction ?? 75)}%</p>
-        {!state?.result && <button className="button" onClick={async () => { try { await (overview.status.paused ? api.resume() : api.pause()); await onRefresh(); } catch (error) { onError(String(error)); } }}>{overview.status.paused ? "Retomar" : "Pausar"}</button>}
-        <details><summary>Decisões e eventos</summary>{state?.pending_actions.map(action => <p key={action.action_id}>{actions.find(item => item.action_type === action.action_type)?.label ?? action.action_type}: {action.status} · dia {action.apply_day} · {formatUsd(action.investment_usd)} {action.error}</p>)}{state?.events.slice(-20).reverse().map((event, index) => <p key={index}>Dia {String(event.day)} · {String(event.message ?? event.type).replace(/_/g, " ")}</p>)}</details>
-      </section>
       <section className="management-status-strip">
         <span>
           <strong>Dia simulado {state?.day ?? 0}</strong>
@@ -354,7 +372,6 @@ export function ManagementPage({
       </section>}
 
       {!showInitialConditions && <>
-      {state && <EconomyCharts history={state.history} />}
       <section className="management-kpis">
         <Kpi
           icon={<Banknote size={16} />}
@@ -602,6 +619,31 @@ export function ManagementPage({
       </div>}
       </>}
 
+      {victory && <div className="dialog-backdrop" role="presentation">
+        <section className="placement-dialog" role="alertdialog" aria-modal="true" aria-labelledby="victory-title">
+          <header>
+            <div className="placement-icon placement-icon-server"><Trophy size={18} /></div>
+            <div>
+              <p className="eyebrow">CENÁRIO CONCLUÍDO</p>
+              <h2 id="victory-title">Objetivo alcançado!</h2>
+            </div>
+          </header>
+          <div className="dialog-body">
+          <p>
+            Você manteve a CDN dentro das metas por {state?.day ?? 0} dias: SLA {state?.sla_compliance_pct ?? 0}%,
+            margem {state?.monthly_margin_pct ?? 0}%, satisfação {satisfaction.toFixed(1)}% e caixa de {formatUsd(state?.cash_balance_usd ?? 0)}.
+          </p>
+          <p className="management-inline-note">
+            {victory.archived ? "A partida foi encerrada e arquivada. Abrindo o histórico de simulações…" : "Encerrando e arquivando a partida…"}
+          </p>
+          <div className="dialog-actions">
+            <button type="button" className="button button-primary" disabled={!victory.archived} onClick={goToVictoryHistory}>
+              Ver no histórico
+            </button>
+          </div>
+          </div>
+        </section>
+      </div>}
     </main>
   );
 }

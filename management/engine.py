@@ -14,6 +14,10 @@ from repositories.in_memory import SimulationRepository
 from services.capacity_service import CAPACITY_TIERS
 from services.catalog_service import MetadataCatalog
 
+# Latency (ms) the catalog adds to playback at the baseline rate of 8
+# queries/s; it grows quadratically with the rate (8 → 50 q/s ≈ 39×).
+CATALOG_CONTENTION_MS = {"linear": 2.0, "indexed": 0.3, "read-replica": 0.2}
+
 
 class ManagementEngine:
     """Canonical in-memory business simulation layered over real CDN telemetry."""
@@ -29,6 +33,7 @@ class ManagementEngine:
         self._operational_elapsed_seconds = 0.0
         self._outage_applied = False
         self._outage_recovered = False
+        self._last_queue_rejected = 0
 
     @property
     def registry(self) -> ActionRegistry:
@@ -82,8 +87,17 @@ class ManagementEngine:
             self._operational_elapsed_seconds = 0.0
             self._outage_applied = False
             self._outage_recovered = False
+            self._last_queue_rejected = int(self._simulation_controller.status().get("scalability", {}).get("queue_rejected", 0) or 0)
             self._repository.update_config({"load_balancing_policy": self._state.load_balancing_policy})
             self._append_event("management_reset", {"scenario_id": scenario_id, "seed": self._state.seed})
+            hotspot = scenario.get("hotspot")
+            if (
+                hotspot
+                and config.get("simulation_mode") == "gamification"
+                and hasattr(self._simulation_controller, "concentrate_clients")
+            ):
+                result = self._simulation_controller.concentrate_clients(hotspot, float(hotspot.get("initial_share", 0.5)))
+                self._append_event("scenario_regional_peak", {"city": hotspot.get("city"), "clients_moved": result.get("moved", 0)})
             self._compute_metrics()
             return self.snapshot()
 
@@ -267,7 +281,7 @@ class ManagementEngine:
             try:
                 if action.action_type == "horizontal_scale":
                     if action.parameters.get("operation", "add") == "add":
-                        result = self._simulation_controller.add_server({"latitude": action.parameters["latitude"], "longitude": action.parameters["longitude"], "city": action.parameters.get("city", "gestão"), "capacity_tier": "basic"})
+                        result = self._simulation_controller.add_server({"latitude": action.parameters["latitude"], "longitude": action.parameters["longitude"], "city": action.parameters.get("city"), "capacity_tier": "basic"})
                         server_id = result["server_id"]
                         self._state.nodes[server_id] = ManagementNode(server_id=server_id, tier="basic", lifecycle_status=result.get("lifecycle_status", "starting"), health_status=result.get("health_status", result.get("status", "starting")), monthly_cost_usd=CAPACITY_TIERS["basic"].cost_monthly_usd)
                         if self._on_server_added:
@@ -303,7 +317,7 @@ class ManagementEngine:
                         current * 1.5,
                     ))
                     if hasattr(self._simulation_controller, "add_campaign_clients"):
-                        materialized = self._simulation_controller.add_campaign_clients(acquired)
+                        materialized = self._add_clients(acquired)
                     else:
                         materialized = {"added": acquired, "client_ids": [], "clients_total": acquired}
                     acquired = int(materialized.get("added", acquired))
@@ -425,9 +439,25 @@ class ManagementEngine:
         self._state.utilization = round(self._state.demand_rps / max(self._state.capacity_rps, 0.001), 3)
         self._state.served_rps = round(min(self._state.demand_rps, self._state.capacity_rps), 3)
         self._state.backlog = int(scale.get("queue_depth", 0)) + max(0, round(self._state.demand_rps - self._state.capacity_rps))
-        self._state.requests_rejected = int(scale.get("queue_rejected", 0)) + max(0, round(self._state.demand_rps - self._state.capacity_rps))
+        # Nodes report ``queue_rejected`` as a cumulative counter; only the
+        # rejections since the previous simulated day belong to this day.
+        queue_rejected_total = int(scale.get("queue_rejected", 0) or 0)
+        rejected_since_last_day = max(0, queue_rejected_total - self._last_queue_rejected)
+        self._last_queue_rejected = queue_rejected_total
+        self._state.requests_rejected = rejected_since_last_day + max(0, round(self._state.demand_rps - self._state.capacity_rps))
+        self._state.metadata_query_rps = 50.0 if scenario.get("catalog_pressure") else 8.0
+        catalog_metrics = self._catalog.workload(round(self._state.metadata_query_rps), self._state.metadata_tier)
+        self._state.metadata_lookup_ms = catalog_metrics["lookup_ms"]
+        self._state.metadata_staleness_ms = catalog_metrics["staleness_ms"]
+        # Catalog queries precede playback. Contention of the linear scan grows
+        # with the query rate, so a catalog spike adds visible latency to the
+        # viewer's P95 until the metadata layer is indexed or replicated.
+        self._state.metadata_latency_penalty_ms = round(
+            CATALOG_CONTENTION_MS[self._state.metadata_tier] * (self._state.metadata_query_rps / 8.0) ** 2, 1,
+        )
         observed_p95 = float(scale.get("p95_latency_ms", 0.0))
-        self._state.latency_p95_ms = round(observed_p95 if observed_p95 else 80.0 + max(0.0, self._state.utilization - 0.75) * 400.0, 1)
+        base_p95 = observed_p95 if observed_p95 else 80.0 + max(0.0, self._state.utilization - 0.75) * 400.0
+        self._state.latency_p95_ms = round(base_p95 + self._state.metadata_latency_penalty_ms, 1)
         self._state.error_rate_pct = round(100 * self._state.requests_rejected / max(self._state.demand_rps * 60, 1), 2)
         self._state.availability_pct = round(max(0.0, min(100.0, 100.0 - self._state.error_rate_pct)), 2)
         slo_p95 = float(world.config.get("slo_p95_ms", 250.0))
@@ -461,10 +491,6 @@ class ManagementEngine:
         self._state.cache_monthly_cost_usd = round(sum(node.cache_level * 15 for node in self._state.nodes.values()), 2)
         self._state.balancing_monthly_cost_usd = 18.0 if self._state.load_balancing_policy != "nearest-healthy" else 0.0
         self._state.metadata_monthly_cost_usd = {"linear": 0.0, "indexed": 30.0, "read-replica": 80.0}[self._state.metadata_tier]
-        self._state.metadata_query_rps = 50.0 if scenario.get("catalog_pressure") else 8.0
-        catalog_metrics = self._catalog.workload(round(self._state.metadata_query_rps), self._state.metadata_tier)
-        self._state.metadata_lookup_ms = catalog_metrics["lookup_ms"]
-        self._state.metadata_staleness_ms = catalog_metrics["staleness_ms"]
         self._state.monthly_opex_usd = round(node_opex + self._state.fixed_monthly_cost_usd + self._state.cache_monthly_cost_usd + self._state.balancing_monthly_cost_usd + self._state.metadata_monthly_cost_usd, 2)
         self._state.daily_opex_usd = round(self._state.monthly_opex_usd / 30.0, 2)
         self._state.daily_profit_usd = round(self._state.daily_revenue_usd - self._state.daily_opex_usd, 2)
@@ -499,6 +525,8 @@ class ManagementEngine:
                 "severity": "critical",
                 "message": f"SLA fora da meta ≤ {slo_p95:g} ms nas 5% de entregas mais lentas: {'; '.join(slo_reasons)}.",
             })
+        if self._state.metadata_latency_penalty_ms >= 30:
+            self._state.alerts.append({"severity": "warning", "message": f"Consultas ao catálogo ({self._state.metadata_query_rps:g}/s) somam {self._state.metadata_latency_penalty_ms:g} ms ao P95; otimize a camada de metadados."})
         if outage_factor < 1:
             self._state.alerts.append({"severity": "critical", "message": "Evento de cenário: queda de nó reduziu a capacidade agregada; inspecione o failover e os nós no mapa."})
         for alert in self._state.alerts:
@@ -516,7 +544,7 @@ class ManagementEngine:
         current_ids = [client_id for client_id, client in state.clients.items() if client.active and not client.malicious]
         delta = int(target_paying_clients) - len(current_ids)
         if delta > 0:
-            self._simulation_controller.add_campaign_clients(delta)
+            self._add_clients(delta)
             return
         if delta >= 0:
             return
@@ -537,6 +565,13 @@ class ManagementEngine:
                 "client_id": client_id,
                 "reason": "management_population_target",
             })
+
+    def _add_clients(self, count: int) -> dict:
+        """Create real clients; in the regional peak they arrive at the hotspot."""
+        hotspot = SCENARIOS[self._state.scenario_id].get("hotspot")
+        if hotspot:
+            return self._simulation_controller.add_campaign_clients(count, hotspot=hotspot)
+        return self._simulation_controller.add_campaign_clients(count)
 
     def _append_event(self, event_type: str, payload: dict[str, Any]) -> None:
         self._state.events.append({"event_id": f"mgt-evt-{uuid.uuid4().hex[:10]}", "type": event_type, "at": time.time(), "day": self._state.day, **payload})

@@ -5,7 +5,7 @@ import threading
 import uuid
 import requests
 
-from models.entities import BlacklistEntry, SimulationState
+from models.entities import BlacklistEntry
 from repositories.in_memory import SimulationRepository
 from services.cdn_http_client import CDNHttpClient
 from services.watermark_service import WatermarkService

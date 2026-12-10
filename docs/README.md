@@ -20,7 +20,8 @@ Esta pasta descreve a versão atual do código. O ponto de entrada geral é o [R
 
 Recursos complementares:
 
-- [imagens/](imagens/) — capturas reais da interface, obtidas em execução local (06/12/2026).
+- [CDN-Sentinel_Entrega-III.pdf](CDN-Sentinel_Entrega-III.pdf) — documento consolidado da entrega final (atualização do PDF da Entrega II).
+- [imagens/](imagens/) — capturas reais da interface, obtidas em execuções locais (06/12/2026 e 10/12/2026).
 - [benchmarks/](benchmarks/) — resultados brutos (JSON) dos experimentos de watermark citados em 09.
 - [desatualizado/](desatualizado/) — ⚠️ documentos de etapas anteriores, **já superados**; não descrevem a versão atual.
 - [../apresentacao/](../apresentacao/) — slides, roteiros e perguntas para a apresentação final.

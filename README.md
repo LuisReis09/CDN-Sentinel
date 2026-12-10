@@ -158,7 +158,7 @@ Em WSL/Linux: `make install` e `make dev`.
 2. Observe o mapa: clientes normais ficam azuis, maliciosos identificados sem punição ficam amarelos, em quarentena temporária ficam laranjas e em blacklist definitiva ficam vermelhos.
 3. Use **Desligar** em um nó para ver o failover.
 4. Em **Laboratório de watermark**, acompanhe as etapas do claim à extração.
-5. Troque para **Gamificação** para jogar um cenário.
+5. Troque para **Gamificação** para jogar um cenário. Ao atingir todas as metas, o console avisa o sucesso, encerra e arquiva a partida e abre o **Histórico de simulações**.
 
 Para investigar uma cópia externa, envie o arquivo à API: `curl -F "file=@copia.mp4" http://127.0.0.1:5000/api/monitor/investigations`. A resposta traz a decisão, o estado da marca e, se houver prova, o cliente e o nó emissor.
 
@@ -167,15 +167,17 @@ Configuração, variáveis de ambiente, modos de autenticação e Supabase: [doc
 ## 8. Testes e resultados
 
 ```bash
-python -m unittest discover -s tests -v    # 122 testes
+python -m unittest discover -s tests -v    # 127 testes
 python tools/load_test.py                  # teste de carga (~4 min)
 cd frontend && npm run build
 make docker-test                           # suíte dentro da imagem backend
 ```
 
-Resultados registrados (06/12/2026):
+Resultados registrados (06/12/2026 e 10/12/2026):
 
-- Suíte Python: 122 testes aprovados no host e dentro do contêiner backend.
+- Suíte Python: 127 testes aprovados no host (10/12); a versão de 06/12, com 122 testes, também passou dentro do contêiner backend.
+- Interface: roteiro Playwright no Chrome exercitou orquestração, histórico, gamificação (incluindo a vitória com redirecionamento ao histórico) e o laboratório de watermark, sem erros de JavaScript.
+- Gamificação: cada cenário foi jogado de ponta a ponta; o pico regional concentra os clientes em São Paulo e só é vencido reforçando o nó que atende a região.
 - Fluxo local com 4 nós e 24 clientes: 6 clientes maliciosos, 6 bloqueados, nenhum honesto bloqueado; blacklist propagada cerca de 2,2–3,3 s após a quarentena; os 4 nós com o mesmo digest; failover em 2,03 s.
 - Robustez do watermark (4 clipes de 2 s): QIM3 recuperou 4/4 clipes limpos e 21/36 ataques; recorte 0/4.
 - Falsos positivos: 0/128 em dois conjuntos de vídeos sem marca.
@@ -183,7 +185,7 @@ Resultados registrados (06/12/2026):
 
 - Carga (`python tools/load_test.py`, 4 nós, concorrência 1 a 64): vazão de 0,74 req/s (p50 1,3 s) com 1 conexão até estabilizar em ~3,7 req/s a partir de 8; acima disso só cresce a latência (p95 de 23 s com 64). O gargalo é marcar o vídeo de cada sessão, com todos os nós na mesma máquina. Com 2 nós e 64–128 conexões, nós saturados recusaram com `429`, o roteador fez failover e o excesso recebeu `503` rápido, sem queda da vazão.
 
-Cobertura por tipo: integração e ponta a ponta (nós HTTP reais, ledger, upload); resiliência (failover, queda de nó, retry do gossip); carga (vazão, latência e saturação, em um único host).
+Cobertura por tipo: integração e ponta a ponta (nós HTTP reais, ledger, upload, interface no navegador); resiliência (failover, queda de nó, retry do gossip); carga (vazão, latência e saturação, em um único host).
 
 Detalhes, metodologia e validações não realizadas: [docs/09-testes-e-resultados.md](docs/09-testes-e-resultados.md).
 
@@ -231,6 +233,7 @@ CDN-Sentinel/
 | Documento | Assunto |
 |---|---|
 | [docs/README.md](docs/README.md) | Índice |
+| [Entrega III (PDF)](docs/CDN-Sentinel_Entrega-III.pdf) | Documento consolidado da entrega final |
 | [01 — Visão geral e requisitos](docs/01-visao-geral.md) | Contexto, objetivos, escopo, requisitos |
 | [02 — Arquitetura](docs/02-arquitetura.md) | C4, componentes, API, dados, tecnologias |
 | [03 — Segurança](docs/03-seguranca.md) | Primitivas, conceitos, autenticação, ameaças |

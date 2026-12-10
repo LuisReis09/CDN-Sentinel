@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import hashlib
 import subprocess
 import sys
 import time
@@ -11,7 +10,7 @@ import random
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Dict
+from typing import Dict
 
 from config import MAX_CLIENTS, MAX_SERVERS, SimulationConfig
 from models.entities import CDNServer, SimulationState
@@ -20,7 +19,7 @@ from repositories.in_memory import SimulationRepository
 from services.cdn_http_client import CDNHttpClient
 from services.topology_service import TopologyService
 from services.city_lookup_service import CityLookupService
-from services.capacity_service import capacity_limits, profile_for_tier, service_metrics
+from services.capacity_service import capacity_limits, profile_for_tier
 from services.content_provider import default_content_id
 from utils.geo import city_with_jitter, haversine_km, load_global_cities
 from utils.node_identity import generate_node_identity
@@ -201,7 +200,7 @@ class SimulationController:
         self._repository.append_event({"type": "simulation_config_updated", "at": time.time(), "changes": payload})
         return self.status()
 
-    def _resize_clients(self, target: int, config: SimulationConfig) -> None:
+    def _resize_clients(self, target: int, config: SimulationConfig, hotspot: dict | None = None) -> None:
         state = self._repository.state_ref()
         target = max(1, min(MAX_CLIENTS, int(target)))
         rng = random.Random(config.seed + len(state.clients) + target)
@@ -213,18 +212,22 @@ class SimulationController:
             while client_id in state.clients:
                 sequence += 1
                 client_id = f"client-{sequence:04d}"
-            city = cities[(sequence + len(state.servers) + config.seed) % len(cities)]
-            latitude, longitude = city_with_jitter(rng, city)
+            if hotspot:
+                latitude, longitude, city_name = self._hotspot_position(rng, hotspot)
+            else:
+                city = cities[(sequence + len(state.servers) + config.seed) % len(cities)]
+                latitude, longitude = city_with_jitter(rng, city)
+                city_name = city.name
             client = Client(
                 client_id=client_id,
                 latitude=latitude,
                 longitude=longitude,
-                city=city.name,
+                city=city_name,
                 activity_rate_rps=round(max(0.03, config.demand_rps_per_client * rng.uniform(0.35, 1.8)), 4),
                 session_probability=round(rng.uniform(0.55, 0.98), 3),
                 watch_interval_ticks=round(rng.uniform(0.5, 3.5), 2),
                 next_activity_tick=rng.randint(0, 2),
-                timezone_offset_hours=int(round(city.longitude / 15.0)),
+                timezone_offset_hours=int(round(longitude / 15.0)),
                 content_affinity=round(rng.uniform(0.7, 1.35), 3),
             )
             self._repository.add_client(client)
@@ -235,7 +238,7 @@ class SimulationController:
                 "client_id": client_id,
                 "latitude": latitude,
                 "longitude": longitude,
-                "reason": "live_configuration_resize",
+                "reason": "regional_peak" if hotspot else "live_configuration_resize",
             })
 
         for client_id in list(state.clients.keys())[target:]:
@@ -250,6 +253,42 @@ class SimulationController:
                 "client_id": client_id,
                 "reason": "live_configuration_resize",
             })
+
+    @staticmethod
+    def _hotspot_position(rng: random.Random, hotspot: dict) -> tuple[float, float, str]:
+        """Return a terrestrial coordinate around a scenario hotspot."""
+        jitter = float(hotspot.get("jitter_degrees", 1.0))
+        latitude = max(-90.0, min(90.0, float(hotspot["latitude"]) + rng.uniform(-jitter, jitter)))
+        longitude = max(-180.0, min(180.0, float(hotspot["longitude"]) + rng.uniform(-jitter, jitter)))
+        return latitude, longitude, str(hotspot.get("city") or "hotspot")
+
+    def concentrate_clients(self, hotspot: dict, share: float) -> dict:
+        """Move a share of the current population to a regional hotspot.
+
+        Used by the regional-peak scenario right after the world is built, so
+        the concentration is part of the initial map instead of a hidden
+        demand multiplier.
+        """
+        state = self._repository.state_ref()
+        share = max(0.0, min(1.0, float(share)))
+        clients = list(state.clients.values())
+        count = round(len(clients) * share)
+        rng = random.Random(int(state.config.get("seed", 2026)) + 7_919)
+        moved = []
+        for client in rng.sample(clients, count) if count else []:
+            client.latitude, client.longitude, client.city = self._hotspot_position(rng, hotspot)
+            client.timezone_offset_hours = int(round(client.longitude / 15.0))
+            moved.append(client.client_id)
+        self._repository.append_event({
+            "type": "regional_peak_concentrated",
+            "at": time.time(),
+            "city": hotspot.get("city"),
+            "latitude": hotspot.get("latitude"),
+            "longitude": hotspot.get("longitude"),
+            "clients_moved": len(moved),
+            "clients_total": len(clients),
+        })
+        return {"moved": len(moved), "clients_total": len(clients), "city": hotspot.get("city")}
 
     def _resize_servers(self, target: int, config: SimulationConfig) -> None:
         state = self._repository.state_ref()
@@ -752,8 +791,11 @@ class SimulationController:
         self._repository.append_event({"type": "client_added", "at": time.time(), "client_id": client_id, "latitude": latitude, "longitude": longitude})
         return client.to_dict()
 
-    def add_campaign_clients(self, count: int) -> dict:
-        """Materialize advertising demand in the shared CDN population."""
+    def add_campaign_clients(self, count: int, hotspot: dict | None = None) -> dict:
+        """Materialize advertising demand in the shared CDN population.
+
+        ``hotspot`` places the new clients around a region (regional peak).
+        """
         state = self._repository.state_ref()
         if not state.initialized or state.lifecycle == "ended":
             raise RuntimeError("A simulação ainda não foi inicializada")
@@ -765,7 +807,7 @@ class SimulationController:
         if target == len(state.clients):
             return {"added": 0, "client_ids": [], "clients_total": len(state.clients)}
         config = SimulationConfig.from_payload({**state.config, "num_clients": target, "secret_key": self._secret_key})
-        self._resize_clients(target, config)
+        self._resize_clients(target, config, hotspot=hotspot)
         added_ids = sorted(set(state.clients) - before)
         state.config.update(config.to_dict())
         self._repository.update_config({"num_clients": len(state.clients)})

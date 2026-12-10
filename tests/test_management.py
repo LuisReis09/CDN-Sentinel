@@ -1,9 +1,13 @@
 import unittest
 
+from controllers.simulation_controller import SimulationController
 from management.engine import ManagementEngine
-from models.entities import CDNServer, SimulationState
+from management.scenarios import SCENARIOS
+from models.entities import CDNServer, Client, SimulationState
 from repositories.in_memory import SimulationRepository
 from services.catalog_service import MetadataCatalog
+from services.cdn_http_client import CDNHttpClient
+from utils.geo import haversine_km
 
 
 class FakeController:
@@ -28,7 +32,7 @@ class FakeController:
     def add_server(self, payload):
         server_id = f"cdn-{self.next_id:02d}"
         self.next_id += 1
-        server = CDNServer(server_id, "127.0.0.1", 5100 + self.next_id, payload["latitude"], payload["longitude"], payload.get("city", "gestão"), capacity_tier="basic", status="healthy", lifecycle_status="running", health_status="healthy")
+        server = CDNServer(server_id, "127.0.0.1", 5100 + self.next_id, payload["latitude"], payload["longitude"], payload.get("city") or "gestão", capacity_tier="basic", status="healthy", lifecycle_status="running", health_status="healthy")
         self.repository.add_server(server)
         return server.to_dict()
 
@@ -175,6 +179,77 @@ class ManagementSimulationTests(unittest.TestCase):
         self.assertGreaterEqual(pressured["departures_today"], 0)
         self.assertLessEqual(pressured["client_population_target"], grown["client_population_target"])
         self.assertGreater(self.engine.snapshot()["events"][-1]["day"], 0)
+
+    def test_regional_peak_concentrates_population_at_the_hotspot(self):
+        calls = []
+        controller = self.engine._simulation_controller
+        controller.concentrate_clients = lambda hotspot, share: calls.append(("concentrate", hotspot["city"], share)) or {"moved": 0}
+        controller.add_campaign_clients = lambda count, hotspot=None: calls.append(("add", count, hotspot and hotspot["city"])) or {"added": count}
+        self.repository.update_config({"simulation_mode": "gamification"})
+        self.engine.reset("regional-peak", 11)
+        self.assertEqual(calls[0], ("concentrate", "São Paulo", 0.6))
+        self.engine.tick()
+        arrivals = [call for call in calls if call[0] == "add"]
+        self.assertTrue(arrivals)
+        self.assertTrue(all(call[2] == "São Paulo" for call in arrivals))
+
+    def test_catalog_spike_adds_p95_latency_until_metadata_is_indexed(self):
+        free = self.engine.reset("free", 11)
+        spike = self.engine.reset("catalog-spike", 11)
+        self.assertGreater(spike["metadata_latency_penalty_ms"], 60)
+        self.assertGreater(spike["latency_p95_ms"], free["latency_p95_ms"] + 60)
+        self.assertTrue(any("catálogo" in alert["message"] for alert in spike["alerts"]))
+        self.engine.apply_action({"action_type": "metadata_upgrade", "parameters": {"tier": "indexed"}, "expected_version": spike["version"]})
+        indexed = self.engine.tick()
+        self.assertLess(indexed["metadata_latency_penalty_ms"], 15)
+        self.assertFalse(any("catálogo" in alert["message"] for alert in indexed["alerts"]))
+
+    def test_match_finishes_with_won_result_when_all_goals_are_met(self):
+        self.engine.reset("free", 11)
+        self.engine._state.objective = {"days": 1, "sla_pct": 0, "margin_pct": -1_000, "satisfaction": 0}
+        finished = self.engine.tick()
+        self.assertEqual(finished["result"], "won")
+        self.assertTrue(finished["paused"])
+        self.assertTrue(any(event["type"] == "management_finished" for event in finished["events"]))
+        with self.assertRaises(RuntimeError):
+            self.engine.pause(False)
+
+    def test_cumulative_node_rejections_count_only_once(self):
+        controller = self.engine._simulation_controller
+        original_status = controller.status
+
+        def status_with_old_rejections():
+            result = original_status()
+            result["scalability"]["queue_rejected"] = 500  # cumulative counter from earlier days
+            return result
+
+        controller.status = status_with_old_rejections
+        self.repository.update_config({"demand_rps_per_client": 0.01})
+        self.engine.reset("free", 11)
+        first = self.engine.tick()
+        second = self.engine.tick()
+        self.assertEqual(first["availability_pct"], 100.0)
+        self.assertEqual(second["availability_pct"], 100.0)
+
+
+class RegionalPeakPlacementTests(unittest.TestCase):
+    def test_hotspot_clients_are_placed_around_the_scenario_city(self):
+        repository = SimulationRepository()
+        clients = {f"client-{index:04d}": Client(client_id=f"client-{index:04d}", latitude=40.7, longitude=-74.0, city="New York") for index in range(1, 21)}
+        repository.replace(SimulationState(initialized=True, simulation_id="sim-peak", lifecycle="running", config={"seed": 11, "simulation_mode": "gamification", "num_clients": 20, "num_servers": 1}, clients=clients))
+        controller = SimulationController(repository, CDNHttpClient())
+        controller._real_client_process_limit = 0  # virtual clients only
+        hotspot = SCENARIOS["regional-peak"]["hotspot"]
+
+        def near_hotspot(client):
+            return haversine_km(client.latitude, client.longitude, hotspot["latitude"], hotspot["longitude"]) < 300
+
+        moved = controller.concentrate_clients(hotspot, hotspot["initial_share"])
+        self.assertEqual(moved["moved"], 12)
+        self.assertEqual(sum(1 for client in repository.state_ref().clients.values() if near_hotspot(client)), 12)
+        added = controller.add_campaign_clients(5, hotspot=hotspot)
+        self.assertEqual(added["added"], 5)
+        self.assertTrue(all(near_hotspot(repository.state_ref().clients[client_id]) for client_id in added["client_ids"]))
 
 
 if __name__ == "__main__":

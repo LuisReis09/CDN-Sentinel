@@ -2879,6 +2879,10 @@ label {
     10px "Manrope",
     sans-serif;
 }
+.placement-dialog .dialog-body {
+  padding: 0 20px 20px;
+}
+
 .placement-dialog form {
   display: grid;
   gap: 14px;

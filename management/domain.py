@@ -94,6 +94,7 @@ class ManagementState:
     metadata_query_rps: float = 0.0
     metadata_lookup_ms: float = 0.0
     metadata_staleness_ms: float = 0.0
+    metadata_latency_penalty_ms: float = 0.0
     feedback_score: float = 0.0
     feedback_count: int = 0
     feedback_latency_avg_ms: float = 0.0

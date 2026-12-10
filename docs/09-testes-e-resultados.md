@@ -1,6 +1,6 @@
 # 09 — Testes e resultados
 
-Todos os números deste documento vêm de execuções registradas (testes automatizados, execuções locais de 06/12/2026 ou arquivos JSON versionados em [benchmarks/](benchmarks/)). Nenhum valor foi estimado.
+Todos os números deste documento vêm de execuções registradas (testes automatizados, execuções locais de 06/12/2026 e 10/12/2026 ou arquivos JSON versionados em [benchmarks/](benchmarks/)). Nenhum valor foi estimado.
 
 ## 1. Estratégia de testes
 
@@ -12,6 +12,7 @@ Todos os números deste documento vêm de execuções registradas (testes automa
 | Ponta a ponta | Nó real entrega MP4 marcado → reencodificação → monitor identifica a sessão → blacklist → upload e revisão; vazamento simulado banido em menos de 20 s; laboratório de watermark | `test_watermark_e2e_forensics.py`, `test_http_simulation_forensics.py`, `test_forensic_studio_e2e.py` |
 | Regressão | Defeitos do relatório de testes da interface (reconciliação, retomada, cópias de estado, limite de escala, mensagens de upload, metas da gestão, arquivamento econômico) e concorrência na cadeia forense | `test_report_regressions.py`, `test_core.py` |
 | Frontend | Verificação de tipos (`tsc -b`) e build de produção (Vite) | `npm run build` |
+| Interface (E2E) | Chrome real dirigido por Playwright sobre o console e a API locais: orquestração, histórico, gamificação, vitória e laboratório de watermark (§ 2.1) | roteiro externo ao repositório |
 | Contêiner | Suíte Python dentro da imagem backend; stack composto | `docker compose run backend …`, smoke |
 | Carga | Vazão e latência da entrega sob concorrência crescente; saturação, `429` dos nós e failover | `tools/load_test.py` (§ 3.7) |
 
@@ -21,12 +22,26 @@ Os testes que tocam o ledger usam caminho SQLite temporário e desativam o Supab
 
 | Execução | Resultado | Tempo |
 |---|---|---|
-| Host (Windows, Python 3.12) — suíte completa | 122 testes, todos aprovados | 104,0 s |
-| Contêiner backend (`python:3.12-slim`) | 122 testes, todos aprovados | 93,9 s |
-| Frontend `npm run build` | Aprovado (aviso do Vite: bundle de ~884 kB acima de 500 kB) | — |
-| `docker compose config` e `docker compose build` | Aprovados | — |
+| Host (Windows, Python 3.12) — suíte completa, 10/12/2026 | 127 testes, todos aprovados | 292,5 s |
+| Host (Windows, Python 3.12) — suíte completa, 06/12/2026 | 122 testes, todos aprovados | 104,0 s |
+| Contêiner backend (`python:3.12-slim`), 06/12/2026 | 122 testes, todos aprovados | 93,9 s |
+| Frontend `npm run build`, 10/12/2026 | Aprovado (aviso do Vite: bundle de ~885 kB acima de 500 kB) | — |
+| `docker compose config`, 10/12/2026 | Aprovado (o `docker compose build`/`up` desta rodada não foi executado: daemon do Docker parado) | — |
 
-Os tempos variam entre execuções e são dominados pelos testes de vídeo. No contêiner, antes da correção da varredura do dataset, a suíte levava 385 s e tinha 1 falha.
+Os tempos variam entre execuções e são dominados pelos testes de vídeo; a rodada de 10/12 dividiu a máquina com outras simulações abertas. No contêiner, antes da correção da varredura do dataset, a suíte levava 385 s e tinha 1 falha.
+
+### 2.1 Testes de interface ponta a ponta (10/12/2026)
+
+Um roteiro Playwright (`playwright-core` com o Chrome instalado) dirigiu o console real (Vite) contra o backend local, com Supabase desativado. Resultado da rodada final: 33/33 verificações aprovadas em uma única execução (cerca de 10 min), mais a verificação do histórico da partida vencida em execução separada (4/4).
+
+| Área | Verificações |
+|---|---|
+| Orquestração | Página carrega; validação de servidores fora do intervalo; inicialização com 4 nós HTTP reais saudáveis; mapa com marcadores; desligar e religar `cdn-02`; pincel adiciona usuário e servidor; "Aplicar alterações" redimensiona clientes; pausar e retomar; pirata identificado e em blacklist; nenhum honesto bloqueado; mesmo digest da blacklist em todos os nós; painel de eventos; "Encerrar" leva ao histórico |
+| Histórico | Seletor com todas as execuções arquivadas; estado final dos processos; partida vencida exibe "Objetivo alcançado" |
+| Gamificação | Descrição do pico regional; ≥ 50% dos clientes em São Paulo após iniciar o cenário; ação de cache submetida pelo diálogo e aplicada pelo backend; encerramento manual leva ao histórico |
+| Vitória | Partida `node-outage` termina com `won`; aviso "Objetivo alcançado!"; simulação encerrada e arquivada; redirecionamento a `/dashboard?simulation_id=…` |
+| Laboratório de watermark | Demonstração completa até o claim recuperado; navegação entre etapas |
+| Geral | Nenhum erro de JavaScript no console do navegador |
 
 ### Defeitos encontrados e corrigidos durante a validação
 
@@ -36,6 +51,11 @@ Os tempos variam entre execuções e são dominados pelos testes de vídeo. No c
 | Teste E2E acessando o Supabase do desenvolvedor | O E2E lia o `.env` e anexava eventos ao banco real. | Supabase desativado e ledger temporário no teste. | `test_watermark_e2e_forensics.py`. |
 | Varredura lenta do dataset no Docker Desktop | No contêiner com o dataset montado (8.063 arquivos), cada nó levava ~34 s para entregar (acima do timeout de 30 s); 1 teste falhava só no contêiner. | Varredura com `os.walk` sem `stat` por arquivo e ignorando pastas ocultas; catálogo idêntico (4.027 vídeos). | Suíte no contêiner: de 1 falha em 385 s para 0 falhas em 94 s. |
 | Buffer de eventos tomado por varreduras vazias | 407 de 500 eventos eram "monitor encontrou 0 vazamentos", expulsando eventos forenses. | Varreduras automáticas sem candidatos não são publicadas como evento. | Execução observada: eventos forenses retidos. |
+| Rejeições cumulativas lidas como diárias na gestão (10/12) | O motor de gestão somava o contador cumulativo `queue_rejected` dos nós a cada dia; uma rejeição isolada derrubava a disponibilidade e o SLA até o fim da partida. | Só o incremento desde o dia anterior conta (`_last_queue_rejected`). | `test_cumulative_node_rejections_count_only_once`. |
+| Pico regional sem região (10/12) | O cenário só multiplicava a demanda; os clientes continuavam espalhados pelo mundo. | Hotspot em São Paulo: concentração inicial e chegadas na região. | `test_regional_peak_concentrates_population_at_the_hotspot`, `test_hotspot_clients_are_placed_around_the_scenario_city`; E2E. |
+| Explosão de catálogo sem efeito (10/12) | A latência do catálogo (~0,25 ms) não afetava nenhuma métrica do jogo. | Contenção da busca linear soma ao P95 até a camada de metadados ser otimizada. | `test_catalog_spike_adds_p95_latency_until_metadata_is_indexed`. |
+| Vitória sem desfecho no console (10/12) | Ao vencer, a página só trocava o título do painel. | Aviso de sucesso, encerramento, arquivamento e ida ao histórico. | `test_match_finishes_with_won_result_when_all_goals_are_met`; E2E. |
+| Nó criado pela gestão com cidade "gestão" (10/12) | O nome fixo substituía a busca da cidade real. | A cidade vem da coordenada. | Execução observada. |
 | Contexto Docker com caches e dados de execução | Build falhava ao ler `.pytest_cache`; `data/runtime` (~900 MB, inclusive ledgers locais) entraria na imagem. | `.dockerignore` atualizados. | Build aprovado. |
 
 ## 3. Execuções observadas
@@ -73,7 +93,7 @@ Ensaio completo pela interface em ~57 s: verificação visual `VALID`, ledger `V
 
 ### 3.6 Gamificação
 
-Cenário `node-outage`, semente 2026: "Objetivo alcançado" no dia 15 (detalhes em [08](08-gamificacao.md#exemplo-observado)).
+Cenário `node-outage`, semente 2026: "Objetivo alcançado" no dia 15 (detalhes em [08](08-gamificacao.md#exemplo-observado)). Em 10/12/2026 cada cenário foi jogado de ponta a ponta pela API, sem ações e com uma ação adequada; os resultados (por exemplo, pico regional: derrota com SLA 12,5% sem ações e vitória com SLA 100% após reforçar o nó que atende São Paulo) estão em [08](08-gamificacao.md#exemplo-observado).
 
 ### 3.7 Teste de carga do caminho de entrega
 
@@ -151,7 +171,8 @@ Com 0 ocorrências em 128 amostras, o limite superior aproximado de 95% para a t
 | Validação | Motivo |
 |---|---|
 | Execução da CI no GitHub para esta versão | Nenhum push foi feito; as mesmas etapas (testes no host, testes no contêiner, build, stack composto) foram executadas localmente. |
-| Smoke test com as portas padrão (5000/8080) | Porta 5000 ocupada por outro processo; o stack foi validado nas portas 5055/8085. |
+| Smoke test com as portas padrão (5000/8080) | Porta 5000 ocupada por outro processo; o stack foi validado nas portas 5055/8085 (06/12). |
+| Docker Compose em 10/12/2026 | Daemon do Docker parado na máquina de validação; só `docker compose config` foi executado. A suíte no contêiner é a de 06/12 (122 testes). |
 | Persistência no Supabase nesta rodada | Desativada de propósito nas validações para não alterar o projeto real; a cadeia de eventos remota existente para a chave padrão está bifurcada (ver [10](10-limitacoes-e-trabalhos-futuros.md)). |
 | Modo `secure` pela interface completa | Coberto por testes de API (`test_operator_auth.py`); a tela de login (`AuthGate`) não foi exercitada manualmente nesta rodada. |
 | Robustez em conjunto grande e cego | Fora do escopo desta entrega. |
